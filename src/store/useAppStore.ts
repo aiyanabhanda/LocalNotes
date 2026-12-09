@@ -1,0 +1,571 @@
+import { create } from 'zustand';
+import { invoke } from '../lib/ipc';
+import type {
+  BacklinkItem,
+  DeviceInfo,
+  DiscoveredPeer,
+  EditorViewMode,
+  FileNode,
+  NoteMeta,
+  OpenTab,
+  PairedPeer,
+  PinSession,
+  SyncResult,
+  SyncStatus,
+  ThemeMode,
+  VaultIndex,
+} from '../types';
+
+function loadSavedTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem('localnotes_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function applyThemeClass(theme: ThemeMode) {
+  if (typeof document !== 'undefined') {
+    if (theme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) {
+      meta.content = theme === 'dark' ? '#131314' : '#ffffff';
+    }
+  }
+  try {
+    localStorage.setItem('localnotes_theme', theme);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function titleFromRelPath(relPath: string): string {
+  const parts = relPath.split('/');
+  const fileName = parts[parts.length - 1] ?? relPath;
+  return fileName.replace(/\.md$/i, '');
+}
+
+function sanitizeNoteTarget(raw: string): string {
+  const beforeAlias = raw.split('|')[0]?.split('#')[0]?.trim() ?? '';
+  const cleaned = beforeAlias
+    .replace(/\\/g, '/')
+    .replace(/\.\./g, '')
+    .replace(/^\/+|\/+$/g, '');
+  return cleaned;
+}
+
+export interface AppStoreState {
+  initialized: boolean;
+  loading: boolean;
+  errorMessage: string | null;
+  vaultPath: string | null;
+  vaultName: string;
+  tree: FileNode[];
+  notes: NoteMeta[];
+  backlinks: Record<string, BacklinkItem[]>;
+  allTags: string[];
+  openTabs: OpenTab[];
+  activeTabPath: string | null;
+  viewMode: EditorViewMode;
+  theme: ThemeMode;
+  sidebarOpen: boolean;
+  rightPanelOpen: boolean;
+  sidebarFilter: string;
+  quickSwitcherOpen: boolean;
+  pairingModalOpen: boolean;
+  deviceInfo: DeviceInfo | null;
+  discoveredPeers: DiscoveredPeer[];
+  pairedPeers: PairedPeer[];
+  pinSession: PinSession | null;
+  syncStatus: SyncStatus;
+
+  initApp: () => Promise<void>;
+  selectVault: (path: string, createWelcome: boolean) => Promise<void>;
+  refreshVault: () => Promise<void>;
+  openNote: (relPath: string) => Promise<void>;
+  openNoteByWikiLink: (target: string) => Promise<void>;
+  closeTab: (relPath: string) => void;
+  setActiveTab: (relPath: string) => void;
+  updateTabContent: (relPath: string, content: string) => void;
+  saveNote: (relPath: string) => Promise<void>;
+  saveActiveNoteAndSync: () => Promise<void>;
+  createNewNote: (folderPath?: string) => Promise<void>;
+  createItem: (relPath: string, isDir: boolean, initialContent?: string) => Promise<void>;
+  renameItem: (oldRelPath: string, newRelPath: string) => Promise<void>;
+  deleteItem: (relPath: string) => Promise<void>;
+  handleVaultChangedEvent: (index: VaultIndex) => void;
+  handleFilesUpdatedEvent: (changedPaths: string[]) => Promise<void>;
+  setTheme: (theme: ThemeMode) => void;
+  toggleTheme: () => void;
+  setViewMode: (mode: EditorViewMode) => void;
+  toggleSidebar: () => void;
+  setSidebarOpen: (open: boolean) => void;
+  toggleRightPanel: () => void;
+  setRightPanelOpen: (open: boolean) => void;
+  setSidebarFilter: (filter: string) => void;
+  setQuickSwitcherOpen: (open: boolean) => void;
+  setPairingModalOpen: (open: boolean) => void;
+  setErrorMessage: (msg: string | null) => void;
+
+  // Network actions (activated in Stages 4-5)
+  refreshNetworkState: () => Promise<void>;
+  setDiscoveredPeers: (peers: DiscoveredPeer[]) => void;
+  upsertDiscoveredPeer: (peer: DiscoveredPeer) => void;
+  removeDiscoveredPeer: (deviceId: string) => void;
+  setPairedPeers: (peers: PairedPeer[]) => void;
+  setPinSession: (session: PinSession | null) => void;
+  setSyncStatus: (status: SyncStatus) => void;
+  triggerSyncNow: () => Promise<void>;
+}
+
+const initialTheme = loadSavedTheme();
+applyThemeClass(initialTheme);
+const initialDesktop = typeof window === 'undefined' ? true : window.innerWidth >= 768;
+
+export const useAppStore = create<AppStoreState>((set, get) => ({
+  initialized: false,
+  loading: false,
+  errorMessage: null,
+  vaultPath: null,
+  vaultName: 'LocalNotes',
+  tree: [],
+  notes: [],
+  backlinks: {},
+  allTags: [],
+  openTabs: [],
+  activeTabPath: null,
+  viewMode: 'live',
+  theme: initialTheme,
+  sidebarOpen: initialDesktop,
+  rightPanelOpen: initialDesktop,
+  sidebarFilter: '',
+  quickSwitcherOpen: false,
+  pairingModalOpen: false,
+  deviceInfo: null,
+  discoveredPeers: [],
+  pairedPeers: [],
+  pinSession: null,
+  syncStatus: {
+    state: 'idle',
+    message: 'Офлайн / готов к синхронизации',
+  },
+
+  initApp: async () => {
+    set({ loading: true, errorMessage: null });
+    try {
+      const vaultIndex = await invoke<VaultIndex | null>('get_vault_bootstrap');
+      if (vaultIndex) {
+        set({
+          vaultPath: vaultIndex.vault_path,
+          vaultName: vaultIndex.vault_name,
+          tree: vaultIndex.tree,
+          notes: vaultIndex.notes,
+          backlinks: vaultIndex.backlinks,
+          allTags: vaultIndex.all_tags,
+        });
+        const firstNote =
+          vaultIndex.notes.find((n) => n.rel_path === 'Welcome.md') ?? vaultIndex.notes[0];
+        if (firstNote) {
+          await get().openNote(firstNote.rel_path);
+        }
+      }
+      await get().refreshNetworkState();
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    } finally {
+      set({ initialized: true, loading: false });
+    }
+  },
+
+  selectVault: async (path, createWelcome) => {
+    set({ loading: true, errorMessage: null });
+    try {
+      const index = await invoke<VaultIndex>('select_vault', {
+        path,
+        createWelcome,
+      });
+      set({
+        vaultPath: index.vault_path,
+        vaultName: index.vault_name,
+        tree: index.tree,
+        notes: index.notes,
+        backlinks: index.backlinks,
+        allTags: index.all_tags,
+        openTabs: [],
+        activeTabPath: null,
+        viewMode: 'live',
+      });
+      const starter = index.notes.find((n) => n.rel_path === 'Welcome.md') ?? index.notes[0];
+      if (starter) {
+        await get().openNote(starter.rel_path);
+      }
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    } finally {
+      set({ loading: false });
+    }
+  },
+
+  refreshVault: async () => {
+    if (!get().vaultPath) return;
+    try {
+      const index = await invoke<VaultIndex>('get_file_tree');
+      get().handleVaultChangedEvent(index);
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  openNote: async (relPath) => {
+    const existing = get().openTabs.find((t) => t.rel_path === relPath);
+    if (existing) {
+      set((s) => ({
+        activeTabPath: relPath,
+        viewMode: s.viewMode === 'graph' ? 'live' : s.viewMode,
+      }));
+      return;
+    }
+
+    try {
+      const content = await invoke<string>('read_note', { relPath });
+      const newTab: OpenTab = {
+        rel_path: relPath,
+        title: titleFromRelPath(relPath),
+        content,
+        saved_content: content,
+        dirty: false,
+        is_markdown: relPath.toLowerCase().endsWith('.md'),
+      };
+      set((s) => ({
+        openTabs: [...s.openTabs, newTab],
+        activeTabPath: relPath,
+        viewMode: s.viewMode === 'graph' ? 'live' : s.viewMode,
+      }));
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  openNoteByWikiLink: async (target) => {
+    const clean = sanitizeNoteTarget(target);
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    const lowerMd = lower.endsWith('.md') ? lower : `${lower}.md`;
+
+    const notes = get().notes;
+    const found =
+      notes.find((n) => n.rel_path.toLowerCase() === lowerMd) ??
+      notes.find((n) => n.rel_path.toLowerCase() === lower) ??
+      notes.find((n) => n.title.toLowerCase() === lower.replace(/\.md$/i, ''));
+
+    if (found) {
+      await get().openNote(found.rel_path);
+      return;
+    }
+
+    const newRelPath = clean.toLowerCase().endsWith('.md') ? clean : `${clean}.md`;
+    const heading = titleFromRelPath(newRelPath);
+    try {
+      const index = await invoke<VaultIndex>('create_item', {
+        relPath: newRelPath,
+        isDir: false,
+        initialContent: `# ${heading}\n\n`,
+      });
+      get().handleVaultChangedEvent(index);
+      await get().openNote(newRelPath);
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  closeTab: (relPath) => {
+    set((s) => {
+      const idx = s.openTabs.findIndex((t) => t.rel_path === relPath);
+      if (idx === -1) return s;
+      const nextTabs = s.openTabs.filter((t) => t.rel_path !== relPath);
+      let nextActive = s.activeTabPath;
+      if (s.activeTabPath === relPath) {
+        if (nextTabs.length === 0) {
+          nextActive = null;
+        } else {
+          const fallbackIdx = Math.min(idx, nextTabs.length - 1);
+          nextActive = nextTabs[fallbackIdx].rel_path;
+        }
+      }
+      return { openTabs: nextTabs, activeTabPath: nextActive };
+    });
+  },
+
+  setActiveTab: (relPath) =>
+    set((s) => ({
+      activeTabPath: relPath,
+      viewMode: s.viewMode === 'graph' ? 'live' : s.viewMode,
+    })),
+
+  updateTabContent: (relPath, content) =>
+    set((s) => ({
+      openTabs: s.openTabs.map((t) =>
+        t.rel_path === relPath
+          ? { ...t, content, dirty: content !== t.saved_content }
+          : t
+      ),
+    })),
+
+  saveNote: async (relPath) => {
+    const tab = get().openTabs.find((t) => t.rel_path === relPath);
+    if (!tab) return;
+    try {
+      const contentToSave = tab.content;
+      const index = await invoke<VaultIndex>('write_note', {
+        relPath,
+        content: contentToSave,
+      });
+      set((s) => ({
+        vaultPath: index.vault_path,
+        vaultName: index.vault_name,
+        tree: index.tree,
+        notes: index.notes,
+        backlinks: index.backlinks,
+        allTags: index.all_tags,
+        openTabs: s.openTabs.map((t) =>
+          t.rel_path === relPath
+            ? {
+                ...t,
+                saved_content: contentToSave,
+                dirty: t.content !== contentToSave,
+              }
+            : t
+        ),
+      }));
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  saveActiveNoteAndSync: async () => {
+    const active = get().activeTabPath;
+    if (active) {
+      await get().saveNote(active);
+    }
+    await get().triggerSyncNow();
+  },
+
+  createNewNote: async (folderPath) => {
+    const notes = get().notes;
+    const prefix = folderPath ? `${folderPath.replace(/^\/+|\/+$/g, '')}/` : '';
+    let counter = 1;
+    let candidate = `${prefix}Untitled.md`;
+    const existingSet = new Set(notes.map((n) => n.rel_path.toLowerCase()));
+    while (existingSet.has(candidate.toLowerCase())) {
+      counter += 1;
+      candidate = `${prefix}Untitled ${counter}.md`;
+    }
+    const heading = titleFromRelPath(candidate);
+    await get().createItem(candidate, false, `# ${heading}\n\n`);
+    await get().openNote(candidate);
+  },
+
+  createItem: async (relPath, isDir, initialContent) => {
+    try {
+      const index = await invoke<VaultIndex>('create_item', {
+        relPath,
+        isDir,
+        initialContent: initialContent ?? null,
+      });
+      get().handleVaultChangedEvent(index);
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  renameItem: async (oldRelPath, newRelPath) => {
+    if (oldRelPath === newRelPath) return;
+    try {
+      const index = await invoke<VaultIndex>('rename_item', {
+        oldRelPath,
+        newRelPath,
+      });
+      set((s) => {
+        const oldPrefix = `${oldRelPath}/`;
+        const remap = (p: string) => {
+          if (p === oldRelPath) return newRelPath;
+          if (p.startsWith(oldPrefix)) return `${newRelPath}/${p.slice(oldPrefix.length)}`;
+          return p;
+        };
+        return {
+          vaultPath: index.vault_path,
+          vaultName: index.vault_name,
+          tree: index.tree,
+          notes: index.notes,
+          backlinks: index.backlinks,
+          allTags: index.all_tags,
+          openTabs: s.openTabs.map((t) => {
+            const nextPath = remap(t.rel_path);
+            return nextPath === t.rel_path
+              ? t
+              : { ...t, rel_path: nextPath, title: titleFromRelPath(nextPath) };
+          }),
+          activeTabPath: s.activeTabPath ? remap(s.activeTabPath) : null,
+        };
+      });
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  deleteItem: async (relPath) => {
+    try {
+      const index = await invoke<VaultIndex>('delete_item', { relPath });
+      const prefix = `${relPath}/`;
+      set((s) => {
+        const nextTabs = s.openTabs.filter(
+          (t) => t.rel_path !== relPath && !t.rel_path.startsWith(prefix)
+        );
+        const activeStillValid =
+          s.activeTabPath && nextTabs.some((t) => t.rel_path === s.activeTabPath);
+        return {
+          vaultPath: index.vault_path,
+          vaultName: index.vault_name,
+          tree: index.tree,
+          notes: index.notes,
+          backlinks: index.backlinks,
+          allTags: index.all_tags,
+          openTabs: nextTabs,
+          activeTabPath: activeStillValid
+            ? s.activeTabPath
+            : nextTabs[0]?.rel_path ?? null,
+        };
+      });
+    } catch (err) {
+      set({ errorMessage: String(err) });
+    }
+  },
+
+  handleVaultChangedEvent: (index) => {
+    set({
+      vaultPath: index.vault_path,
+      vaultName: index.vault_name,
+      tree: index.tree,
+      notes: index.notes,
+      backlinks: index.backlinks,
+      allTags: index.all_tags,
+    });
+  },
+
+  handleFilesUpdatedEvent: async (changedPaths) => {
+    const changedSet = new Set(changedPaths);
+    const tabs = get().openTabs;
+    for (const tab of tabs) {
+      if (!changedSet.has(tab.rel_path) || tab.dirty) continue;
+      try {
+        const freshContent = await invoke<string>('read_note', { relPath: tab.rel_path });
+        set((s) => ({
+          openTabs: s.openTabs.map((t) =>
+            t.rel_path === tab.rel_path && !t.dirty
+              ? { ...t, content: freshContent, saved_content: freshContent }
+              : t
+          ),
+        }));
+      } catch {
+        // File might have been deleted externally
+      }
+    }
+  },
+
+  setTheme: (theme) => {
+    applyThemeClass(theme);
+    set({ theme });
+  },
+  toggleTheme: () => {
+    const next = get().theme === 'dark' ? 'light' : 'dark';
+    applyThemeClass(next);
+    set({ theme: next });
+  },
+  setViewMode: (viewMode) => set({ viewMode }),
+  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+  toggleRightPanel: () => set((s) => ({ rightPanelOpen: !s.rightPanelOpen })),
+  setRightPanelOpen: (rightPanelOpen) => set({ rightPanelOpen }),
+  setSidebarFilter: (sidebarFilter) => set({ sidebarFilter }),
+  setQuickSwitcherOpen: (quickSwitcherOpen) => set({ quickSwitcherOpen }),
+  setPairingModalOpen: (pairingModalOpen) => set({ pairingModalOpen }),
+  setErrorMessage: (errorMessage) => set({ errorMessage }),
+
+  refreshNetworkState: async () => {
+    try {
+      const [deviceInfo, discoveredPeers, pairedPeers] = await Promise.all([
+        invoke<DeviceInfo>('get_sync_info'),
+        invoke<DiscoveredPeer[]>('get_discovered_peers'),
+        invoke<PairedPeer[]>('get_paired_peers'),
+      ]);
+      set({ deviceInfo, discoveredPeers, pairedPeers });
+    } catch {
+      // Network commands may be unavailable during early startup
+    }
+  },
+
+  setDiscoveredPeers: (discoveredPeers) => set({ discoveredPeers }),
+  upsertDiscoveredPeer: (peer) =>
+    set((s) => {
+      const idx = s.discoveredPeers.findIndex((p) => p.device_id === peer.device_id);
+      if (idx === -1) return { discoveredPeers: [...s.discoveredPeers, peer] };
+      const next = [...s.discoveredPeers];
+      next[idx] = peer;
+      return { discoveredPeers: next };
+    }),
+  removeDiscoveredPeer: (deviceId) =>
+    set((s) => ({
+      discoveredPeers: s.discoveredPeers.filter((p) => p.device_id !== deviceId),
+    })),
+  setPairedPeers: (pairedPeers) => set({ pairedPeers }),
+  setPinSession: (pinSession) => set({ pinSession }),
+  setSyncStatus: (syncStatus) => set({ syncStatus }),
+
+  triggerSyncNow: async () => {
+    if (!get().vaultPath) return;
+    set({
+      syncStatus: {
+        state: 'syncing',
+        message: 'Синхронизация по LAN...',
+      },
+    });
+    try {
+      const results = await invoke<SyncResult[]>('sync_now');
+      await get().refreshVault();
+      const summary =
+        results.length === 0
+          ? 'Нет подключённых пиров в сети'
+          : `Синхронизировано пиров: ${results.length}`;
+      set({
+        syncStatus: {
+          state: 'synced',
+          message: summary,
+          last_sync_ms: Date.now(),
+        },
+      });
+    } catch (err) {
+      const msg = String(err);
+      if (msg.includes('Command sync_now not found')) {
+        set({
+          syncStatus: {
+            state: 'idle',
+            message: 'Сохранено локально',
+            last_sync_ms: Date.now(),
+          },
+        });
+      } else {
+        set({
+          syncStatus: {
+            state: 'error',
+            message: msg,
+          },
+        });
+      }
+    }
+  },
+}));

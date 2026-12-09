@@ -1,0 +1,282 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .cm-editor {
+    font-size: 16px !important;
+  }
+
+  .cm-content {
+    padding: 12px 16px 200px 16px !important;
+  }
+
+  .cm-line.cm-md-h1 {
+    font-size: 26px;
+  }
+
+  .cm-line.cm-md-h2 {
+    font-size: 21px;
+  }
+
+  .cm-line.cm-md-h3 {
+    font-size: 17.5px;
+  }
+}
+
+body {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font-family: inherit;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent-blue) 30%, transparent);
+}
+
+/* Плавный fallback-переход темы для движков без View Transitions API */
+.theme-transition,
+.theme-transition *,
+.theme-transition *::before,
+.theme-transition *::after {
+  transition:
+    background-color 0.32s ease,
+    border-color 0.32s ease,
+    color 0.32s ease,
+    fill 0.32s ease,
+    stroke 0.32s ease,
+    box-shadow 0.32s ease !important;
+}
+
+/* --------------------------------------------------------------------------
+   CodeMirror 6 — Live Preview & Дзен-режим
+   -------------------------------------------------------------------------- */
+.cm-editor {
+  height: 100%;
+  outline: none !important;
+  font-family: var(--font-ui);
+  font-size: 15.75px;
+  line-height: 1.75;
+}
+
+.cm-scroller {
+  font-family: var(--font-ui);
+}
+
+.cm-line {
+  transition: opacity 0.28s cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+.cm-line.cm-zen-dim {
+  opacity: 0.35;
+}
+
+.cm-line.cm-md-h1,
+.cm-line.cm-md-h2,
+.cm-line.cm-md-h3,
+.cm-line.cm-md-h4,
+.cm-line.cm-md-h5,
+.cm-line.cm-md-h6 {
+  letter-spacing: -0.02em;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.cm-line.cm-md-h1 {
+  font-size: 30px;
+  line-height: 1.3;
+  padding-top: 0.25em;
+  padding-bottom: 0.2em;
+}
+
+.cm-line.cm-md-h2 {
+  font-size: 23px;
+  line-height: 1.35;
+  font-weight: 650;
+  padding-top: 0.5em;
+}
+
+.cm-line.cm-md-h3 {
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 650;
+  padding-top: 0.35em;
+}
+
+.cm-line.cm-md-h4,
+.cm-line.cm-md-h5,
+.cm-line.cm-md-h6 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cm-md-bold {
+  font-weight: 700;
+}
+
+.cm-md-italic {
+  font-style: italic;
+}
+
+.cm-md-strike {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.cm-md-code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 0.08em 0.42em;
+  border-radius: 9999px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+/* Вики-ссылка: аккуратный кликабельный пилл без визуального отрыва пунктуации */
+.cm-wikilink {
+  color: var(--accent-blue);
+  background: var(--link-bg);
+  padding: 1px 7px;
+  border-radius: 9999px;
+  cursor: pointer;
+  font-weight: 500;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition:
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.cm-wikilink:hover {
+  background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 35%, transparent);
+}
+
+/* #Теги — компактные чипы */
+.cm-md-tag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent-blue);
+  background: var(--bg-surface-elevated);
+  padding: 2px 9px;
+  border-radius: 9999px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Блоки кода */
+.cm-line.cm-md-cb {
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.7;
+  padding-left: 18px !important;
+  padding-right: 18px !important;
+}
+
+.cm-line.cm-md-cb-start {
+  border-radius: 16px 16px 0 0;
+  padding-top: 10px;
+  color: var(--text-muted);
+}
+
+.cm-line.cm-md-cb-end {
+  border-radius: 0 0 16px 16px;
+  padding-bottom: 10px;
+  color: var(--text-muted);
+}
+
+/* Чекбоксы задач */
+.cm-md-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  vertical-align: -3px;
+  margin: 0 8px 0 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+.cm-md-checkbox:hover {
+  border-color: var(--accent-blue);
+}
+
+.cm-md-checkbox:active {
+  transform: scale(0.88);
+}
+
+.cm-md-checkbox:checked {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+}
+
+.cm-md-checkbox:checked::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--bg-canvas);
+  border-bottom: 2px solid var(--bg-canvas);
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+/* Градиентное «дыхание» значка синхронизации */
+@keyframes sparkle-pulse {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.22) rotate(12deg);
+    opacity: 1;
+  }
+}
+
+.animate-sparkle {
+  animation: sparkle-pulse 1.3s cubic-bezier(0.05, 0.7, 0.1, 1) infinite;
+}
+
+.gradient-text {
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

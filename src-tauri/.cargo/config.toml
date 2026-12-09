@@ -1,0 +1,6 @@
+[build]
+target-dir = "C:/Users/New/AppData/Local/localnotes-target"
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]
+

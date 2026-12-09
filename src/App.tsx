@@ -1,0 +1,400 @@
+import { useEffect, useRef } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { ArrowRight, FolderOpen, FolderPlus, Moon, Sun, X } from 'lucide-react';
+import { Toaster, toast } from 'sonner';
+import { useIsMobile } from './hooks/useIsMobile';
+import { listen, pickDirectory } from './lib/ipc';
+import { toggleThemeSmooth } from './lib/theme';
+import { playPop } from './utils/sound';
+import { Sidebar } from './components/layout/Sidebar';
+import { TabBar } from './components/layout/TabBar';
+import { RightPanel } from './components/layout/RightPanel';
+import { StatusBar } from './components/layout/StatusBar';
+import { MarkdownEditor } from './components/editor/MarkdownEditor';
+import { GraphView } from './components/graph/GraphView';
+import { QuickSwitcher } from './components/modals/QuickSwitcher';
+import { PairingModal } from './components/modals/PairingModal';
+import { SparkleIcon } from './components/ui/SparkleIcon';
+import { Tooltip } from './components/ui/Controls';
+import { useAppStore } from './store/useAppStore';
+import { FADE_UP, FADE_UP_STAGGER, M3_EMPHASIZED_EASE } from './styles/motion';
+import type { DiscoveredPeer, PairedPeer, SyncStatus, VaultIndex } from './types';
+
+function OnboardingScreen({
+  theme,
+  errorMessage,
+  onSelect,
+}: {
+  theme: 'dark' | 'light';
+  errorMessage: string | null;
+  onSelect: (createWelcome: boolean) => void;
+}) {
+  return (
+    <div
+      className="relative flex h-[100dvh] w-full flex-col items-center justify-center overflow-y-auto overflow-x-hidden bg-canvas px-4 text-fg sm:px-6"
+      style={{
+        paddingTop: 'max(env(safe-area-inset-top), 20px)',
+        paddingBottom: 'max(env(safe-area-inset-bottom), 20px)',
+      }}
+    >
+      {/* Рассеянное свечение Gemini на фоне */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-2xl sm:h-[720px] sm:w-[720px]"
+        style={{ background: 'var(--accent-glow)' }}
+      />
+
+      {/* Кнопка смены темы в аккуратной капсуле */}
+      <div
+        className="absolute right-4 z-10 sm:right-6"
+        style={{ top: 'max(env(safe-area-inset-top), 16px)' }}
+      >
+        <Tooltip label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'} side="left">
+          <button
+            type="button"
+            aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+            onClick={(e) => toggleThemeSmooth(e)}
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-surface text-fg-2 shadow-float outline-none transition-[background-color,color,transform] duration-200 hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90 sm:h-10 sm:w-10"
+          >
+            {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+          </button>
+        </Tooltip>
+      </div>
+
+      <motion.div
+        variants={FADE_UP_STAGGER}
+        initial="hidden"
+        animate="visible"
+        className="relative z-10 flex w-full max-w-[680px] flex-col items-center py-6 text-center"
+      >
+        <motion.div
+          variants={FADE_UP}
+          className="mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-surface shadow-float sm:mb-6"
+        >
+          <SparkleIcon size={28} />
+        </motion.div>
+
+        <motion.h1
+          variants={FADE_UP}
+          className="gradient-text text-[32px] font-bold leading-[1.16] tracking-[-0.03em] sm:text-[48px]"
+        >
+          Привет, это LocalNotes
+        </motion.h1>
+
+        <motion.p
+          variants={FADE_UP}
+          className="mt-3.5 max-w-[540px] text-[15px] leading-[1.65] text-fg-2 sm:mt-4 sm:text-[16px]"
+        >
+          Ваши заметки в чистом Markdown — локально на диске с{' '}
+          <span className="whitespace-nowrap">
+            <span className="rounded-full bg-elevated px-2.5 py-0.5 text-[14px] font-medium text-accent sm:text-[14.5px]">
+              P2P-синхронизацией
+            </span>,
+          </span>{' '}
+          без облачных серверов. Нажмите{' '}
+          <span className="whitespace-nowrap">
+            <kbd className="rounded-full bg-elevated px-2 py-0.5 font-mono text-[12.5px] text-fg sm:text-[13px]">
+              Ctrl+O
+            </kbd>,
+          </span>{' '}
+          чтобы мгновенно перейти к любой заметке.
+        </motion.p>
+
+        {/* Две тактильные карточки в стиле Gemini */}
+        <motion.div
+          variants={FADE_UP}
+          className="mt-7 grid w-full grid-cols-1 gap-3.5 sm:mt-10 sm:grid-cols-2 sm:gap-4"
+        >
+          <motion.button
+            type="button"
+            whileHover={{ y: -4 }}
+            whileTap={{ scale: 0.985 }}
+            transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+            onClick={() => {
+              playPop();
+              onSelect(true);
+            }}
+            className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 sm:p-6"
+          >
+            <div className="flex items-center justify-between">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-pill text-pill-fg">
+                <FolderPlus className="h-5 w-5" />
+              </span>
+              <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+            </div>
+            <div className="mt-5 sm:mt-7">
+              <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                Создать новое хранилище
+              </div>
+              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                Подготовит стартовые заметки с вики-ссылками, тегами и примером графа связей.
+              </p>
+            </div>
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileHover={{ y: -4 }}
+            whileTap={{ scale: 0.985 }}
+            transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+            onClick={() => {
+              playPop();
+              onSelect(false);
+            }}
+            className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 sm:p-6"
+          >
+            <div className="flex items-center justify-between">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-elevated text-accent transition-colors duration-200 group-hover:bg-active">
+                <FolderOpen className="h-5 w-5" />
+              </span>
+              <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+            </div>
+            <div className="mt-5 sm:mt-7">
+              <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                Открыть папку
+              </div>
+              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                Подключит существующую папку с вашими файлами .md и проиндексирует связи.
+              </p>
+            </div>
+          </motion.button>
+        </motion.div>
+
+        {errorMessage && (
+          <motion.div
+            variants={FADE_UP}
+            className="mt-6 rounded-[16px] bg-rose-500/15 px-4 py-2.5 text-[13px] text-rose-400"
+          >
+            {errorMessage}
+          </motion.div>
+        )}
+      </motion.div>
+    </div>
+  );
+}
+
+export default function App() {
+  const initialized = useAppStore((s) => s.initialized);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const viewMode = useAppStore((s) => s.viewMode);
+  const theme = useAppStore((s) => s.theme);
+  const errorMessage = useAppStore((s) => s.errorMessage);
+
+  const initApp = useAppStore((s) => s.initApp);
+  const selectVault = useAppStore((s) => s.selectVault);
+  const setErrorMessage = useAppStore((s) => s.setErrorMessage);
+  const isMobile = useIsMobile();
+  const resumeSyncTimerRef = useRef<number | null>(null);
+  const lastResumeSyncRef = useRef<number>(0);
+
+  // Закрываем шторки по умолчанию при переходе в мобильный режим
+  useEffect(() => {
+    if (isMobile) {
+      useAppStore.getState().setSidebarOpen(false);
+      useAppStore.getState().setRightPanelOpen(false);
+    }
+  }, [isMobile]);
+
+  // Mobile Lifecycle: мягкий триггер LAN-синхронизации при возврате из фона (debounce 3 сек)
+  useEffect(() => {
+    const scheduleResumeSync = () => {
+      if (document.visibilityState !== 'visible') return;
+      const store = useAppStore.getState();
+      if (!store.vaultPath || store.syncStatus.state === 'syncing') return;
+
+      const now = Date.now();
+      if (now - lastResumeSyncRef.current < 3000) return;
+
+      if (resumeSyncTimerRef.current !== null) {
+        window.clearTimeout(resumeSyncTimerRef.current);
+      }
+      resumeSyncTimerRef.current = window.setTimeout(() => {
+        resumeSyncTimerRef.current = null;
+        const latest = useAppStore.getState();
+        if (!latest.vaultPath || latest.syncStatus.state === 'syncing') return;
+        lastResumeSyncRef.current = Date.now();
+        void latest.refreshNetworkState().then(() => {
+          if (useAppStore.getState().pairedPeers.length > 0) {
+            void useAppStore.getState().triggerSyncNow();
+          }
+        });
+      }, 3000);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        scheduleResumeSync();
+      }
+    };
+    const onFocus = () => scheduleResumeSync();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      if (resumeSyncTimerRef.current !== null) {
+        window.clearTimeout(resumeSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    void initApp();
+
+    let disposed = false;
+    const unsubs: Array<() => void> = [];
+    void (async () => {
+      const list = await Promise.all([
+        listen<VaultIndex>('vault-changed', (ev) => {
+          useAppStore.getState().handleVaultChangedEvent(ev.payload);
+        }),
+        listen<string[]>('file-updated', (ev) => {
+          void useAppStore.getState().handleFilesUpdatedEvent(ev.payload);
+        }),
+        listen<DiscoveredPeer>('peer-discovered', (ev) => {
+          useAppStore.getState().upsertDiscoveredPeer(ev.payload);
+        }),
+        listen<string>('peer-removed', (ev) => {
+          useAppStore.getState().removeDiscoveredPeer(ev.payload);
+        }),
+        listen<SyncStatus>('sync-status', (ev) => {
+          useAppStore.getState().setSyncStatus(ev.payload);
+        }),
+        listen<PairedPeer>('pairing-completed', () => {
+          void useAppStore.getState().refreshNetworkState();
+        }),
+      ]);
+      if (disposed) {
+        list.forEach((u) => u());
+      } else {
+        unsubs.push(...list);
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      for (const unsub of unsubs) unsub();
+    };
+  }, [initApp]);
+
+  // Глобальные горячие клавиши (Ctrl/Cmd + O, N, W, S)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const store = useAppStore.getState();
+      if (!store.vaultPath) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'o') {
+        e.preventDefault();
+        if (!store.quickSwitcherOpen) playPop();
+        store.setQuickSwitcherOpen(!store.quickSwitcherOpen);
+      } else if (key === 'n') {
+        e.preventDefault();
+        playPop();
+        void store.createNewNote();
+      } else if (key === 'w') {
+        e.preventDefault();
+        if (store.activeTabPath) store.closeTab(store.activeTabPath);
+      } else if (key === 's') {
+        e.preventDefault();
+        void store.saveActiveNoteAndSync();
+        toast.success('Сохранено и отправлено на синхронизацию');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleChooseVault = async (createWelcome: boolean) => {
+    const selected = await pickDirectory({
+      title: createWelcome
+        ? 'Выберите папку для нового хранилища'
+        : 'Выберите существующую папку хранилища',
+    });
+    if (selected) {
+      await selectVault(selected, createWelcome);
+    }
+  };
+
+  if (!initialized) {
+    return <div className="h-[100dvh] w-full bg-canvas" />;
+  }
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence mode="wait">
+        {!vaultPath ? (
+          <motion.div
+            key="onboarding"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, scale: 0.985 }}
+            transition={{ duration: 0.28, ease: M3_EMPHASIZED_EASE }}
+          >
+            <OnboardingScreen
+              theme={theme}
+              errorMessage={errorMessage}
+              onSelect={(createWelcome) => void handleChooseVault(createWelcome)}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="workspace"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.3, ease: M3_EMPHASIZED_EASE }}
+            className="flex h-[100dvh] w-full flex-col overflow-hidden bg-canvas text-fg"
+          >
+            {errorMessage && (
+              <div className="flex items-center justify-between bg-rose-500/90 px-4 py-1.5 text-[12.5px] text-white">
+                <span>{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage(null)}
+                  className="rounded-full p-1 hover:bg-white/15"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <Sidebar />
+              <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+                <TabBar />
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {viewMode === 'graph' ? <GraphView /> : <MarkdownEditor />}
+                </div>
+              </main>
+              <RightPanel />
+            </div>
+
+            <StatusBar />
+            <QuickSwitcher />
+            <PairingModal />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <Toaster
+        position="bottom-right"
+        offset={44}
+        theme={theme}
+        toastOptions={{
+          style: {
+            background: 'var(--bg-surface-elevated)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: '18px',
+            boxShadow: 'var(--elevation-float)',
+            fontFamily: 'var(--font-ui)',
+          },
+        }}
+      />
+    </MotionConfig>
+  );
+}
