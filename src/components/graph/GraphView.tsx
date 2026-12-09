@@ -4,7 +4,7 @@ import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d';
 import { ArrowUpRight, Folder, Link2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { invoke } from '../../lib/ipc';
-import { isHiddenPath } from '../../lib/paths';
+import { isHiddenPath, isMarkdownPath } from '../../lib/paths';
 import { readCssVar } from '../../lib/theme';
 import { useAppStore } from '../../store/useAppStore';
 import { M3_EMPHASIZED_EASE, MODAL_VARIANTS } from '../../styles/motion';
@@ -13,6 +13,7 @@ import { playPop, playTick } from '../../utils/sound';
 interface GraphNode {
   id: string;
   label: string;
+  shortLabel: string;
   relPath: string | null;
   folder: string;
   exists: boolean;
@@ -28,6 +29,13 @@ interface GraphLink {
   target: string | GraphNode;
 }
 
+interface BBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
 const DARK_PALETTE = ['#8AB4F8', '#C58AF9', '#81C995', '#FDE293', '#F28B82'] as const;
 const LIGHT_PALETTE = ['#1A73E8', '#8E54E9', '#1E8E3E', '#E37400', '#D93025'] as const;
 
@@ -36,8 +44,19 @@ const KNOWN_FOLDER_INDEX: Record<string, number> = {
   Идеи: 1,
   Дневник: 2,
   Ресурсы: 3,
+  Библиотека: 3,
   '': 4,
 };
+
+const LOD_LABEL_MIN_SCALE = 1.35;
+const LOD_LABEL_FULL_SCALE = 2.2;
+const LABEL_PAD_PX = 6;
+const MAX_LABEL_CHARS = 24;
+
+function truncateLabel(text: string): string {
+  if (text.length <= MAX_LABEL_CHARS) return text;
+  return `${text.slice(0, MAX_LABEL_CHARS)}…`;
+}
 
 function folderColorIndex(folder: string): number {
   if (folder in KNOWN_FOLDER_INDEX) return KNOWN_FOLDER_INDEX[folder];
@@ -71,6 +90,10 @@ function rootFolderOf(relPath: string | null): string {
   return relPath.split('/')[0];
 }
 
+function boxesOverlap(a: BBox, b: BBox): boolean {
+  return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
+}
+
 function extractPreviewLines(markdown: string): string[] {
   const lines: string[] = [];
   let inFence = false;
@@ -82,10 +105,11 @@ function extractPreviewLines(markdown: string): string[] {
     }
     if (inFence || !trimmed || /^#\s+/.test(trimmed)) continue;
     const clean = trimmed
+      .replace(/!\[\[([^\[\]\n]+?)\]\]/g, '')
       .replace(/\[\[([^\[\]\n]+?)\|([^\[\]\n]+?)\]\]/g, '$2')
       .replace(/\[\[([^\[\]\n]+?)\]\]/g, '$1')
       .replace(/`([^`]+)`/g, '$1')
-      .replace(/(\*\*|__|~~)([\s\S]*?)\1/g, '$2')
+      .replace(/(\*\*|__|~~|==)([\s\S]*?)\1/g, '$2')
       .replace(/^#{1,6}\s+/, '')
       .replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, '')
       .replace(/^>\s*/, '')
@@ -110,14 +134,19 @@ export function GraphView() {
   const [size, setSize] = useState({ width: 720, height: 520 });
   const [filterText, setFilterText] = useState('');
   const [showOrphans, setShowOrphans] = useState(true);
-  const hoveredIdRef = useRef<string | null>(null);
-  const [, setHoverTick] = useState(0);
+  const [engineSettled, setEngineSettled] = useState(false);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [previewLines, setPreviewLines] = useState<string[]>([]);
   const lastClickRef = useRef<{ id: string; at: number } | null>(null);
   const hasAutoFittedRef = useRef(false);
+  const hoveredIdRef = useRef<string | null>(null);
+  const selectedNodeIdRef = useRef<string | null>(null);
+  const activeTabPathRef = useRef<string | null>(activeTabPath);
   const isMobile = useIsMobile();
+
+  selectedNodeIdRef.current = selectedNodeId;
+  activeTabPathRef.current = activeTabPath;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -145,10 +174,14 @@ export function GraphView() {
     };
   }, [theme]);
 
-  const { graphData, neighborMap, nodeById, folderLegend } = useMemo(() => {
+  const paletteRef = useRef(palette);
+  paletteRef.current = palette;
+
+  const { graphData, neighborMap, nodeById, folderLegend, prioritizedNodes } = useMemo(() => {
     const visibleNotes = notes.filter((n) => !isHiddenPath(n.rel_path));
     const lookup = new Map<string, string>();
     for (const n of visibleNotes) {
+      lookup.set(n.rel_path.toLowerCase(), n.rel_path);
       lookup.set(n.rel_path.replace(/\.md$/i, '').toLowerCase(), n.rel_path);
       if (!lookup.has(n.title.toLowerCase())) {
         lookup.set(n.title.toLowerCase(), n.rel_path);
@@ -157,9 +190,12 @@ export function GraphView() {
 
     const nodeMap = new Map<string, GraphNode>();
     for (const n of visibleNotes) {
+      // Включаем все markdown-заметки и связанные PDF/книги
+      if (!isMarkdownPath(n.rel_path)) continue;
       nodeMap.set(n.rel_path, {
         id: n.rel_path,
         label: n.title,
+        shortLabel: truncateLabel(n.title),
         relPath: n.rel_path,
         folder: rootFolderOf(n.rel_path),
         exists: true,
@@ -173,15 +209,34 @@ export function GraphView() {
     const seenEdge = new Set<string>();
 
     for (const n of visibleNotes) {
+      if (!isMarkdownPath(n.rel_path)) continue;
       for (const target of n.links) {
-        const key = target.replace(/\.md$/i, '').toLowerCase();
-        const resolved = lookup.get(key);
+        const keyFull = target.toLowerCase();
+        const keyNoExt = target.replace(/\.md$/i, '').toLowerCase();
+        const resolved = lookup.get(keyFull) ?? lookup.get(keyNoExt);
         const targetId = resolved ?? `ghost:${target.trim()}`;
 
-        if (!resolved && !nodeMap.has(targetId)) {
+        if (resolved && !nodeMap.has(resolved)) {
+          const linkedMeta = visibleNotes.find((m) => m.rel_path === resolved);
+          if (linkedMeta) {
+            nodeMap.set(resolved, {
+              id: resolved,
+              label: linkedMeta.title,
+              shortLabel: truncateLabel(linkedMeta.title),
+              relPath: resolved,
+              folder: rootFolderOf(resolved),
+              exists: true,
+              isConflict: linkedMeta.is_conflict,
+              degree: 0,
+              snippet: linkedMeta.snippet,
+            });
+          }
+        } else if (!resolved && !nodeMap.has(targetId)) {
+          const cleanLabel = target.trim();
           nodeMap.set(targetId, {
             id: targetId,
-            label: target.trim(),
+            label: cleanLabel,
+            shortLabel: truncateLabel(cleanLabel),
             relPath: null,
             folder: '',
             exists: false,
@@ -241,35 +296,45 @@ export function GraphView() {
     const mapById = new Map<string, GraphNode>();
     for (const n of nodesList) mapById.set(n.id, n);
 
+    // Сортировка по степени (degree desc) для приоритетной отрисовки подписей в LOD anti-overlap
+    const sortedForLabels = nodesList.slice().sort((a, b) => b.degree - a.degree);
+
     return {
       graphData: { nodes: nodesList, links: linksList },
       neighborMap: neighbors,
       nodeById: mapById,
       folderLegend: legend,
+      prioritizedNodes: sortedForLabels,
     };
   }, [notes, filterText, showOrphans]);
 
-  // Автоматическое центрирование (таймер 250ms при монтировании + onEngineStop)
+  const neighborMapRef = useRef(neighborMap);
+  const nodeByIdRef = useRef(nodeById);
+  const prioritizedNodesRef = useRef(prioritizedNodes);
+  neighborMapRef.current = neighborMap;
+  nodeByIdRef.current = nodeById;
+  prioritizedNodesRef.current = prioritizedNodes;
+
+  // Настройка силы отталкивания только при смене набора данных графа (без перезапуска на hover/click)
   useEffect(() => {
     hasAutoFittedRef.current = false;
+    setEngineSettled(false);
     const fg = fgRef.current;
     if (fg) {
+      const count = graphData.nodes.length;
+      const chargeStrength = count > 800 ? -45 : count > 200 ? -90 : -165;
       const charge = fg.d3Force('charge') as { strength?: (s: number) => void } | undefined;
-      charge?.strength?.(-195);
-      fg.d3ReheatSimulation();
+      charge?.strength?.(chargeStrength);
     }
-    const t = window.setTimeout(() => {
-      fgRef.current?.zoomToFit(450, 70);
-    }, 250);
-    return () => window.clearTimeout(t);
-  }, [graphData.nodes.length]);
+  }, [graphData]);
 
   const handleEngineStop = useCallback(() => {
+    setEngineSettled(true);
     if (!hasAutoFittedRef.current) {
       hasAutoFittedRef.current = true;
-      fgRef.current?.zoomToFit(450, 70);
+      fgRef.current?.zoomToFit(320, isMobile ? 36 : 64);
     }
-  }, []);
+  }, [isMobile]);
 
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
 
@@ -281,6 +346,10 @@ export function GraphView() {
     }
     if (!selectedNode.relPath) {
       setPreviewLines(['Заметка ещё не создана. Нажмите кнопку ниже, чтобы создать и открыть её.']);
+      return;
+    }
+    if (!isMarkdownPath(selectedNode.relPath)) {
+      setPreviewLines([selectedNode.snippet || 'Документ хранилища']);
       return;
     }
     let cancelled = false;
@@ -304,26 +373,25 @@ export function GraphView() {
     const fg = fgRef.current;
     if (!fg) return;
     playTick();
-    fg.zoom(fg.zoom() * 1.35, 280);
+    fg.zoom(fg.zoom() * 1.45, 240);
   }, []);
 
   const handleZoomOut = useCallback(() => {
     const fg = fgRef.current;
     if (!fg) return;
     playTick();
-    fg.zoom(Math.max(0.25, fg.zoom() / 1.35), 280);
+    fg.zoom(Math.max(0.15, fg.zoom() / 1.45), 240);
   }, []);
 
   const handleFit = useCallback(() => {
     playTick();
-    fgRef.current?.zoomToFit(450, 70);
-  }, []);
+    fgRef.current?.zoomToFit(320, isMobile ? 36 : 64);
+  }, [isMobile]);
 
   const handleHover = useCallback((node: GraphNode | null) => {
     const nextId = node ? node.id : null;
     if (hoveredIdRef.current !== nextId) {
       hoveredIdRef.current = nextId;
-      setHoverTick((v) => v + 1);
     }
   }, []);
 
@@ -355,6 +423,189 @@ export function GraphView() {
     [openNodeInEditor]
   );
 
+  const handleBackgroundClick = useCallback(() => {
+    setSelectedNodeId(null);
+  }, []);
+
+  const linkWidthAccessor = useCallback((link: GraphLink) => {
+    const focusId = hoveredIdRef.current ?? selectedNodeIdRef.current;
+    if (!focusId) return 0.9;
+    const s = getEndpointId(link.source);
+    const t = getEndpointId(link.target);
+    return s === focusId || t === focusId ? 1.8 : 0.5;
+  }, []);
+
+  const linkColorAccessor = useCallback((link: GraphLink) => {
+    const pal = paletteRef.current;
+    const focusId = hoveredIdRef.current ?? selectedNodeIdRef.current;
+    const s = getEndpointId(link.source);
+    const t = getEndpointId(link.target);
+    if (focusId) {
+      if (s === focusId || t === focusId) {
+        const focusNode = nodeByIdRef.current.get(focusId);
+        const color = focusNode?.exists
+          ? getFolderColor(focusNode.folder, pal.isDark)
+          : pal.accentBlue;
+        return hexToRgba(color, pal.isDark ? 0.72 : 0.62);
+      }
+      return pal.isDark ? 'rgba(196, 199, 197, 0.05)' : 'rgba(68, 71, 70, 0.05)';
+    }
+    return pal.isDark ? 'rgba(196, 199, 197, 0.14)' : 'rgba(68, 71, 70, 0.14)';
+  }, []);
+
+  // Отрисовка только точек узлов (без текста — текст рисуется с LOD и collision culling в onRenderFramePost)
+  const renderNodeObject = useCallback(
+    (node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
+      const pal = paletteRef.current;
+      const focusId = hoveredIdRef.current ?? selectedNodeIdRef.current;
+      const isFocused = node.id === focusId;
+      const isNeighbor = focusId
+        ? neighborMapRef.current.get(focusId)?.has(node.id) ?? false
+        : false;
+      const isActiveTab = node.relPath !== null && node.relPath === activeTabPathRef.current;
+      const isDimmed = Boolean(focusId) && !isFocused && !isNeighbor;
+
+      const nodeColor = node.isConflict
+        ? '#F59E0B'
+        : node.exists
+        ? getFolderColor(node.folder, pal.isDark)
+        : pal.textMuted;
+
+      const baseRadius = Math.min(8.5, 3.2 + Math.sqrt(node.degree) * 1.35);
+      const radius = isFocused ? baseRadius * 1.25 : baseRadius;
+
+      ctx.save();
+      if (isDimmed) {
+        ctx.globalAlpha = 0.16;
+      }
+
+      // Спокойный статичный ореол только для выделенного/активного узла
+      if (isFocused || isActiveTab) {
+        const glowRadius = radius * 2.6;
+        const grad = ctx.createRadialGradient(x, y, radius * 0.4, x, y, glowRadius);
+        grad.addColorStop(0, hexToRgba(nodeColor, pal.isDark ? 0.36 : 0.24));
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.beginPath();
+        ctx.arc(x, y, glowRadius, 0, Math.PI * 2, false);
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2, false);
+      ctx.fillStyle = nodeColor;
+      if (!isFocused && !isNeighbor && !isActiveTab && !isDimmed) {
+        ctx.globalAlpha = node.exists ? 0.85 : 0.4;
+      }
+      ctx.fill();
+
+      if (isFocused) {
+        ctx.lineWidth = 1.4 / Math.max(globalScale, 0.7);
+        ctx.strokeStyle = pal.isDark ? '#FFFFFF' : '#1F1F1F';
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    },
+    []
+  );
+
+  // Умный LOD подписей + строгое anti-overlap (Collision Culling) в порядке приоритета
+  const renderLabelsPost = useCallback(
+    (ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const pal = paletteRef.current;
+      const focusId = hoveredIdRef.current ?? selectedNodeIdRef.current;
+      const neighbors = focusId ? neighborMapRef.current.get(focusId) : undefined;
+      const showGeneral = globalScale >= LOD_LABEL_MIN_SCALE;
+
+      if (!showGeneral && !focusId) return;
+
+      const lodAlpha = showGeneral
+        ? Math.min(1, Math.max(0, (globalScale - LOD_LABEL_MIN_SCALE) / (LOD_LABEL_FULL_SCALE - LOD_LABEL_MIN_SCALE)))
+        : 0;
+
+      // Ограничиваем размер шрифта в мировых координатах: Math.min(13 / globalScale, 6)
+      const worldFontSize = Math.min(13 / globalScale, 6);
+      const padWorld = LABEL_PAD_PX / globalScale;
+      const placedBoxes: BBox[] = [];
+
+      const drawCandidate = (node: GraphNode, alpha: number, emphasize: boolean) => {
+        if (alpha <= 0.02 || node.x === undefined || node.y === undefined) return;
+        const x = node.x;
+        const y = node.y;
+        const baseRadius = Math.min(8.5, 3.2 + Math.sqrt(node.degree) * 1.35);
+        const radius = emphasize ? baseRadius * 1.25 : baseRadius;
+
+        ctx.font = `${emphasize ? '600 ' : '500 '}${worldFontSize}px "Plus Jakarta Sans", "Segoe UI Variable", sans-serif`;
+        const text = node.shortLabel;
+        const textWidth = ctx.measureText(text).width;
+        const textHeight = worldFontSize * 1.25;
+        const labelTop = y + radius + 3 / globalScale;
+
+        const box: BBox = {
+          minX: x - textWidth / 2 - padWorld,
+          minY: labelTop - padWorld,
+          maxX: x + textWidth / 2 + padWorld,
+          maxY: labelTop + textHeight + padWorld,
+        };
+
+        for (let i = 0; i < placedBoxes.length; i += 1) {
+          if (boxesOverlap(box, placedBoxes[i])) return;
+        }
+        placedBoxes.push(box);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = emphasize
+          ? node.exists
+            ? getFolderColor(node.folder, pal.isDark)
+            : pal.accentBlue
+          : !node.exists
+          ? pal.textMuted
+          : pal.textPrimary;
+        ctx.fillText(text, x, labelTop);
+        ctx.restore();
+      };
+
+      // Приоритет 1: узел под курсором / выбранный узел
+      if (focusId) {
+        const focusNode = nodeByIdRef.current.get(focusId);
+        if (focusNode) {
+          drawCandidate(focusNode, 1, true);
+        }
+        // Приоритет 2: ближайшие соседи узла под курсором
+        if (neighbors && neighbors.size > 0) {
+          const neighborNodes: GraphNode[] = [];
+          neighbors.forEach((id) => {
+            const n = nodeByIdRef.current.get(id);
+            if (n) neighborNodes.push(n);
+          });
+          neighborNodes.sort((a, b) => b.degree - a.degree);
+          for (const n of neighborNodes) {
+            drawCandidate(n, 0.92, false);
+          }
+        }
+      }
+
+      // Приоритет 3: остальные узлы (только при приближении globalScale >= 1.35, от хабов к периферии)
+      if (showGeneral && lodAlpha > 0.02) {
+        const list = prioritizedNodesRef.current;
+        for (let i = 0; i < list.length; i += 1) {
+          const n = list[i];
+          if (n.id === focusId) continue;
+          if (neighbors?.has(n.id)) continue;
+          const dimFactor = focusId ? 0.28 : 0.88;
+          drawCandidate(n, lodAlpha * dimFactor, false);
+        }
+      }
+    },
+    []
+  );
+
   const selectedNeighbors = useMemo(() => {
     if (!selectedNode) return [];
     const ids = neighborMap.get(selectedNode.id);
@@ -365,11 +616,12 @@ export function GraphView() {
       .slice(0, 8);
   }, [selectedNode, neighborMap, nodeById]);
 
-  const focusId = hoveredIdRef.current ?? selectedNodeId;
-
   return (
     <div
       ref={containerRef}
+      data-graph-nodes={graphData.nodes.length}
+      data-graph-links={graphData.links.length}
+      data-graph-settled={engineSettled ? 'true' : 'false'}
       className="relative h-full w-full touch-none overflow-hidden bg-canvas"
     >
       {/* Парящая pill-панель управления графом */}
@@ -488,7 +740,9 @@ export function GraphView() {
                   }}
                 />
                 <Folder className="h-3 w-3 text-fg-3" />
-                <span>{selectedNode.folder || (selectedNode.exists ? 'Корень' : 'Новая заметка')}</span>
+                <span>
+                  {selectedNode.folder || (selectedNode.exists ? 'Корень' : 'Новая заметка')}
+                </span>
               </div>
               <button
                 type="button"
@@ -566,112 +820,21 @@ export function GraphView() {
         backgroundColor={palette.canvasBg}
         nodeId="id"
         nodeLabel={() => ''}
-        d3AlphaDecay={0.035}
-        d3VelocityDecay={0.32}
-        cooldownTicks={120}
+        d3AlphaDecay={0.045}
+        d3VelocityDecay={0.35}
+        cooldownTicks={160}
+        cooldownTime={2500}
+        autoPauseRedraw={true}
+        enableNodeDrag={false}
         onEngineStop={handleEngineStop}
-        onBackgroundClick={() => setSelectedNodeId(null)}
-        linkWidth={(link) => {
-          if (!focusId) return 1.1;
-          const s = getEndpointId(link.source);
-          const t = getEndpointId(link.target);
-          return s === focusId || t === focusId ? 2.1 : 0.7;
-        }}
-        linkColor={(link) => {
-          const s = getEndpointId(link.source);
-          const t = getEndpointId(link.target);
-          if (focusId) {
-            if (s === focusId || t === focusId) {
-              const focusNode = nodeById.get(focusId);
-              const color = focusNode?.exists
-                ? getFolderColor(focusNode.folder, palette.isDark)
-                : palette.accentBlue;
-              return hexToRgba(color, palette.isDark ? 0.72 : 0.62);
-            }
-            return palette.isDark ? 'rgba(196, 199, 197, 0.06)' : 'rgba(68, 71, 70, 0.06)';
-          }
-          return palette.isDark ? 'rgba(196, 199, 197, 0.16)' : 'rgba(68, 71, 70, 0.16)';
-        }}
-        linkDirectionalArrowLength={3.2}
-        linkDirectionalArrowRelPos={1}
+        onBackgroundClick={handleBackgroundClick}
+        linkWidth={linkWidthAccessor}
+        linkColor={linkColorAccessor}
+        linkDirectionalArrowLength={0}
         onNodeHover={handleHover}
         onNodeClick={handleNodeClick}
-        nodeCanvasObject={(node, ctx, globalScale) => {
-          const x = node.x ?? 0;
-          const y = node.y ?? 0;
-          const isFocused = node.id === focusId;
-          const isNeighbor = focusId ? neighborMap.get(focusId)?.has(node.id) ?? false : false;
-          const isActiveTab = node.relPath !== null && node.relPath === activeTabPath;
-          const isDimmed = Boolean(focusId) && !isFocused && !isNeighbor;
-
-          const nodeColor = node.isConflict
-            ? '#F59E0B'
-            : node.exists
-            ? getFolderColor(node.folder, palette.isDark)
-            : palette.textMuted;
-
-          const baseRadius = Math.min(10.5, 4.6 + Math.sqrt(node.degree) * 1.8);
-          const radius = isFocused ? baseRadius * 1.28 : baseRadius;
-
-          ctx.save();
-          if (isDimmed) {
-            ctx.globalAlpha = 0.18;
-          }
-
-          // Мягкий радиальный ореол (glow) при наведении, выборе или активной вкладке
-          if (isFocused || isNeighbor || isActiveTab) {
-            const glowRadius = radius * (isFocused ? 3.8 : 2.8);
-            const grad = ctx.createRadialGradient(x, y, radius * 0.35, x, y, glowRadius);
-            grad.addColorStop(
-              0,
-              hexToRgba(nodeColor, isFocused ? (palette.isDark ? 0.48 : 0.32) : palette.isDark ? 0.3 : 0.2)
-            );
-            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-            ctx.beginPath();
-            ctx.arc(x, y, glowRadius, 0, Math.PI * 2, false);
-            ctx.fillStyle = grad;
-            ctx.fill();
-          }
-
-          // Сам узел в пастельной палитре папки
-          ctx.beginPath();
-          ctx.arc(x, y, radius, 0, Math.PI * 2, false);
-          ctx.fillStyle = nodeColor;
-          if (!isFocused && !isNeighbor && !isActiveTab && !isDimmed) {
-            ctx.globalAlpha = node.exists ? 0.84 : 0.42;
-          }
-          ctx.fill();
-
-          if (isFocused) {
-            ctx.lineWidth = 1.6 / Math.max(globalScale, 0.7);
-            ctx.strokeStyle = palette.isDark ? '#FFFFFF' : '#1F1F1F';
-            ctx.stroke();
-          }
-
-          // Подпись узла
-          const showLabel =
-            isFocused ||
-            isNeighbor ||
-            isActiveTab ||
-            (globalScale >= 0.82 && !isDimmed) ||
-            (node.degree >= 4 && !isDimmed);
-
-          if (showLabel) {
-            const fontSize = Math.max(9.5, Math.min(14, 12 / globalScale));
-            ctx.globalAlpha = isDimmed ? 0.18 : isFocused || isNeighbor || isActiveTab ? 1 : 0.82;
-            ctx.font = `${isFocused || isActiveTab ? '600 ' : '500 '}${fontSize}px "Plus Jakarta Sans", "Segoe UI Variable", sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'top';
-            ctx.fillStyle = isFocused
-              ? nodeColor
-              : !node.exists
-              ? palette.textMuted
-              : palette.textPrimary;
-            ctx.fillText(node.label, x, y + radius + 4 / Math.max(globalScale, 0.6));
-          }
-
-          ctx.restore();
-        }}
+        nodeCanvasObject={renderNodeObject}
+        onRenderFramePost={renderLabelsPost}
       />
     </div>
   );

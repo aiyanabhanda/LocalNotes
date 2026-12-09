@@ -7,8 +7,9 @@ use crate::sync::protocol::{
 use crate::vault::scanner::{file_modified_ms, scan_vault, sha256_bytes};
 use crate::vault::watcher::IgnoreWatcherSet;
 use crate::vault::{
-    ensure_vault_structure, is_ignored_system_rel, load_sync_state, move_to_trash,
-    normalize_rel_path, resolve_vault_path, save_sync_state, StateEntry, VaultSyncState,
+    ensure_vault_structure, is_ignored_system_rel, is_syncable_reading_progress, load_sync_state,
+    move_to_trash, normalize_rel_path, resolve_vault_path, save_sync_state, StateEntry,
+    VaultSyncState,
 };
 use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
@@ -101,12 +102,12 @@ pub fn compute_sync_plan(
 
     let mut all_paths = BTreeSet::new();
     for entry in local_manifest {
-        if !is_ignored_system_rel(&entry.rel_path) {
+        if !is_ignored_system_rel(&entry.rel_path) || is_syncable_reading_progress(&entry.rel_path) {
             all_paths.insert(entry.rel_path.clone());
         }
     }
     for entry in remote_manifest {
-        if !is_ignored_system_rel(&entry.rel_path) {
+        if !is_ignored_system_rel(&entry.rel_path) || is_syncable_reading_progress(&entry.rel_path) {
             all_paths.insert(entry.rel_path.clone());
         }
     }
@@ -201,7 +202,9 @@ pub fn build_local_manifest(vault_root: &Path) -> Result<(Vec<ManifestEntry>, Va
     let mut present_entries: HashMap<String, ManifestEntry> = HashMap::new();
     for entry in WalkDir::new(vault_root)
         .into_iter()
-        .filter_entry(|e| e.file_name().to_string_lossy() != ".localnotes")
+        .filter_entry(|e| {
+            e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
+        })
     {
         let entry = match entry {
             Ok(e) => e,
@@ -247,6 +250,37 @@ pub fn build_local_manifest(vault_root: &Path) -> Result<(Vec<ManifestEntry>, Va
                 deleted: false,
             },
         );
+    }
+
+    // Also include .localnotes/reading_progress.json so reading positions sync across PC/Tablet/Phone
+    let rp_abs = vault_root.join(".localnotes").join("reading_progress.json");
+    if rp_abs.is_file() {
+        if let (Ok(bytes), Ok(meta)) = (fs::read(&rp_abs), fs::metadata(&rp_abs)) {
+            let rel = ".localnotes/reading_progress.json".to_string();
+            let sha256 = sha256_bytes(&bytes);
+            let modified_ms = file_modified_ms(&meta);
+            let size = meta.len();
+            let state_row = state.entries.entry(rel.clone()).or_insert_with(|| StateEntry {
+                rel_path: rel.clone(),
+                sha256: sha256.clone(),
+                last_synced_sha256: None,
+                updated_at_ms: modified_ms,
+                deleted: false,
+            });
+            state_row.sha256 = sha256.clone();
+            state_row.updated_at_ms = modified_ms;
+            state_row.deleted = false;
+            present_entries.insert(
+                rel.clone(),
+                ManifestEntry {
+                    rel_path: rel,
+                    sha256,
+                    modified_ms,
+                    size,
+                    deleted: false,
+                },
+            );
+        }
     }
 
     let now = now_ms();

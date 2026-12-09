@@ -31,6 +31,47 @@ pub fn is_markdown_name(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".md")
 }
 
+pub fn is_pdf_name(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".pdf")
+}
+
+pub fn is_book_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".epub")
+        || lower.ends_with(".fb2")
+        || lower.ends_with(".fb2.zip")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".mobi")
+        || lower.ends_with(".azw3")
+        || lower.ends_with(".kf8")
+        || lower.ends_with(".cbz")
+        || lower.ends_with(".cbr")
+        || lower.ends_with(".djvu")
+}
+
+fn document_format_label(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".pdf") {
+        "PDF документ"
+    } else if lower.ends_with(".fb2.zip") || lower.ends_with(".fb2") {
+        "Книга FB2"
+    } else if lower.ends_with(".epub") {
+        "Книга EPUB"
+    } else if lower.ends_with(".txt") {
+        "Текстовая книга TXT"
+    } else if lower.ends_with(".mobi") {
+        "Книга MOBI"
+    } else if lower.ends_with(".azw3") || lower.ends_with(".kf8") {
+        "Книга Kindle"
+    } else if lower.ends_with(".cbz") || lower.ends_with(".cbr") {
+        "Комикс"
+    } else if lower.ends_with(".djvu") {
+        "Документ DjVu"
+    } else {
+        "Документ"
+    }
+}
+
 pub fn file_modified_ms(meta: &fs::Metadata) -> u64 {
     meta.modified()
         .ok()
@@ -146,6 +187,16 @@ pub fn parse_markdown_metadata(content: &str) -> ParsedNote {
 }
 
 pub fn note_title_from_rel(rel_path: &str) -> String {
+    let lower = rel_path.to_ascii_lowercase();
+    if lower.ends_with(".fb2.zip") {
+        let fname = Path::new(rel_path)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| rel_path.to_string());
+        if fname.len() > 8 {
+            return fname[..fname.len() - 8].to_string();
+        }
+    }
     let p = Path::new(rel_path);
     p.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -169,7 +220,7 @@ fn build_tree_dir(vault_root: &Path, dir: &Path) -> Result<Vec<FileNode>, String
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".localnotes" {
+        if name.starts_with('.') {
             continue;
         }
         let rel = path
@@ -231,7 +282,9 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultIndex, String> {
 
     for entry in WalkDir::new(vault_root)
         .into_iter()
-        .filter_entry(|e| e.file_name().to_string_lossy() != ".localnotes")
+        .filter_entry(|e| {
+            e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
+        })
     {
         let entry = match entry {
             Ok(e) => e,
@@ -309,6 +362,20 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultIndex, String> {
                 links: parsed.links,
                 tags: parsed.tags,
                 snippet: parsed.snippet,
+                is_conflict,
+            });
+        } else if is_pdf_name(&rel) || is_book_name(&rel) {
+            let title = note_title_from_rel(&rel);
+            let is_conflict = is_conflict_name(&rel);
+            notes.push(NoteMeta {
+                snippet: document_format_label(&rel).to_string(),
+                rel_path: rel,
+                title,
+                sha256,
+                modified_ms,
+                size,
+                links: Vec::new(),
+                tags: Vec::new(),
                 is_conflict,
             });
         }
@@ -447,14 +514,16 @@ pub fn search_vault_notes(vault_root: &Path, index: &VaultIndex, query: &str) ->
         let mut matched_line = None;
         let mut matched_line_num = None;
 
-        if let Ok(abs) = crate::vault::resolve_vault_path(vault_root, &note.rel_path) {
-            if let Ok(text) = fs::read_to_string(abs) {
-                for (idx, line) in text.lines().enumerate() {
-                    if line.to_lowercase().contains(&q) {
-                        score += 120;
-                        matched_line = Some(line.trim().chars().take(160).collect());
-                        matched_line_num = Some(idx + 1);
-                        break;
+        if is_markdown_name(&note.rel_path) {
+            if let Ok(abs) = crate::vault::resolve_vault_path(vault_root, &note.rel_path) {
+                if let Ok(text) = fs::read_to_string(abs) {
+                    for (idx, line) in text.lines().enumerate() {
+                        if line.to_lowercase().contains(&q) {
+                            score += 120;
+                            matched_line = Some(line.trim().chars().take(160).collect());
+                            matched_line_num = Some(idx + 1);
+                            break;
+                        }
                     }
                 }
             }

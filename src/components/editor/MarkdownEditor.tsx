@@ -11,17 +11,28 @@ import {
   ChevronRight,
   Clock,
   Code,
+  FileDown,
   FilePlus2,
   Hash,
+  Highlighter,
+  ImagePlus,
   Italic,
   KeyboardOff,
   Link2,
+  Loader2,
+  Mic,
+  Sigma,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useIsMobile, useVisualViewport } from '../../hooks/useIsMobile';
+import { exportNoteToPdf } from '../../lib/exportPdf';
+import { invalidateAttachmentCache, invoke } from '../../lib/ipc';
 import { useAppStore } from '../../store/useAppStore';
 import { useUiPolishStore } from '../../store/useUiPolishStore';
 import { M3_EMPHASIZED_EASE, SPRING_SNAPPY } from '../../styles/motion';
-import { playPop, playTick } from '../../utils/sound';
+import { playPop, playSuccess, playTick } from '../../utils/sound';
+import { ImageCropModal, type CropRequest } from '../modals/ImageCropModal';
+import { ImageLightbox, type LightboxImage } from '../modals/ImageLightbox';
 import { SparkleIcon } from '../ui/SparkleIcon';
 import {
   createEditorTheme,
@@ -30,6 +41,7 @@ import {
   createWikiLinkCompletion,
   createZenFocusPlugin,
 } from './extensions';
+import { VoiceRecorderPill } from './VoiceRecorderPill';
 
 interface FloatingToolbarPos {
   top: number;
@@ -43,6 +55,14 @@ const RU_DATE = new Intl.DateTimeFormat('ru-RU', {
   month: 'short',
   year: 'numeric',
 });
+
+function formatTimestampTag(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(
+    d.getMinutes()
+  )}${pad(d.getSeconds())}`;
+}
 
 export function MarkdownEditor() {
   const openTabs = useAppStore((s) => s.openTabs);
@@ -66,6 +86,8 @@ export function MarkdownEditor() {
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const fadeWrapRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartment = useRef(new Compartment());
   const previewCompartment = useRef(new Compartment());
@@ -82,6 +104,11 @@ export function MarkdownEditor() {
 
   const [selectionBar, setSelectionBar] = useState<FloatingToolbarPos | null>(null);
   const [editorFocused, setEditorFocused] = useState(false);
+  const [cropRequest, setCropRequest] = useState<CropRequest | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [dragOverMedia, setDragOverMedia] = useState(false);
   const isMobile = useIsMobile();
   const { keyboardOffset, keyboardOpen } = useVisualViewport();
 
@@ -91,6 +118,130 @@ export function MarkdownEditor() {
   onOpenWikiLinkRef.current = openNoteByWikiLink;
   updateTabContentRef.current = updateTabContent;
   saveNoteRef.current = saveNote;
+
+  // Подписки на события виджетов изображений (Обрезать / Увеличить)
+  useEffect(() => {
+    const onCrop = (e: Event) => {
+      const detail = (e as CustomEvent<CropRequest>).detail;
+      if (detail) setCropRequest(detail);
+    };
+    const onLightbox = (e: Event) => {
+      const detail = (e as CustomEvent<LightboxImage>).detail;
+      if (detail) setLightboxImage(detail);
+    };
+    window.addEventListener('localnotes:crop-image', onCrop);
+    window.addEventListener('localnotes:lightbox-image', onLightbox);
+    return () => {
+      window.removeEventListener('localnotes:crop-image', onCrop);
+      window.removeEventListener('localnotes:lightbox-image', onLightbox);
+    };
+  }, []);
+
+  const insertBlockAtCursor = useCallback((snippet: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    const doc = view.state.doc;
+    const line = doc.lineAt(sel.to);
+    const prefix = line.text.trim().length > 0 ? '\n\n' : '';
+    const insert = `${prefix}${snippet}\n`;
+    const pos = line.to;
+    view.dispatch({
+      changes: { from: pos, to: pos, insert },
+      selection: { anchor: pos + insert.length },
+    });
+    view.focus();
+  }, []);
+
+  const attachMediaFile = useCallback(
+    async (file: File) => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const isAudio =
+          file.type.startsWith('audio/') || /\.(webm|ogg|mp3|m4a|wav)$/i.test(file.name);
+        const extMatch = /\.([a-zA-Z0-9]+)$/.exec(file.name);
+        const ext =
+          extMatch?.[1]?.toLowerCase() ??
+          (isAudio ? 'webm' : file.type === 'image/jpeg' ? 'jpg' : 'png');
+        const prefix = isAudio ? 'voice' : 'img';
+        const fileName = `${prefix}_${formatTimestampTag()}.${ext}`;
+        const savedRel = await invoke<string>('save_attachment', {
+          fileName,
+          bytes: Array.from(bytes),
+        });
+        invalidateAttachmentCache(savedRel);
+        if (isAudio) {
+          insertBlockAtCursor(`![[${savedRel}]]`);
+          toast.success('Аудио добавлено в заметку');
+        } else {
+          insertBlockAtCursor(`![[${savedRel}|480]]`);
+          toast.success('Изображение добавлено в заметку');
+        }
+        playSuccess();
+      } catch (err) {
+        toast.error(`Не удалось сохранить вложение: ${String(err)}`);
+      }
+    },
+    [insertBlockAtCursor]
+  );
+
+  const handleApplyCrop = useCallback(async (req: CropRequest, pngBytes: Uint8Array) => {
+    const fileName = `img_crop_${formatTimestampTag()}.png`;
+    const savedRel = await invoke<string>('save_attachment', {
+      fileName,
+      bytes: Array.from(pngBytes),
+    });
+    invalidateAttachmentCache(savedRel);
+    const view = viewRef.current;
+    if (view) {
+      const docLen = view.state.doc.length;
+      const safeFrom = Math.max(0, Math.min(docLen, req.from));
+      const safeTo = Math.max(safeFrom, Math.min(docLen, req.to));
+      const widthSuffix = req.width ? `|${req.width}` : '|480';
+      const replacement = `![[${savedRel}${widthSuffix}]]`;
+      view.dispatch({
+        changes: { from: safeFrom, to: safeTo, insert: replacement },
+      });
+    }
+    playSuccess();
+    toast.success('Изображение обрезано и обновлено');
+  }, []);
+
+  const handleSaveVoice = useCallback(
+    async (bytes: Uint8Array, ext: string) => {
+      try {
+        const fileName = `voice_${formatTimestampTag()}.${ext}`;
+        const savedRel = await invoke<string>('save_attachment', {
+          fileName,
+          bytes: Array.from(bytes),
+        });
+        invalidateAttachmentCache(savedRel);
+        insertBlockAtCursor(`![[${savedRel}]]`);
+        setRecordingVoice(false);
+        toast.success('Голосовое сообщение сохранено');
+      } catch (err) {
+        toast.error(`Ошибка сохранения голосового: ${String(err)}`);
+      }
+    },
+    [insertBlockAtCursor]
+  );
+
+  const handleExportPdf = useCallback(async () => {
+    if (!activeTab || exportingPdf) return;
+    setExportingPdf(true);
+    playPop();
+    try {
+      const savedPath = await exportNoteToPdf(activeTab.title, activeTab.content);
+      playSuccess();
+      toast.success('Заметка экспортирована в PDF', {
+        description: savedPath,
+      });
+    } catch (err) {
+      toast.error(`Ошибка экспорта PDF: ${String(err)}`);
+    } finally {
+      setExportingPdf(false);
+    }
+  }, [activeTab, exportingPdf]);
 
   const updateSelectionToolbar = useCallback((view: EditorView) => {
     const sel = view.state.selection.main;
@@ -112,7 +263,7 @@ export function MarkdownEditor() {
 
     const sameLine = Math.abs(startCoords.top - endCoords.top) < 8;
     const midX = sameLine ? (startCoords.left + endCoords.right) / 2 : startCoords.left + 84;
-    const clampedLeft = Math.max(124, Math.min(window.innerWidth - 124, midX));
+    const clampedLeft = Math.max(164, Math.min(window.innerWidth - 164, midX));
     const clampedTop = Math.max(60, startCoords.top - 50);
 
     setSelectionBar({
@@ -147,7 +298,7 @@ export function MarkdownEditor() {
     prevPathRef.current = activeTabPath;
   }, [activeTabPath]);
 
-  // Создаём CodeMirror один раз, пока есть активная заметка
+  // Создаём CodeMirror один раз, пока есть активная markdown-заметка
   useEffect(() => {
     const parent = editorHostRef.current;
     if (!parent || !activeTab) return;
@@ -168,6 +319,23 @@ export function MarkdownEditor() {
         themeCompartment.current.of(createEditorTheme(theme === 'dark')),
         previewCompartment.current.of(viewMode === 'live' ? createLivePreviewPlugin() : []),
         zenCompartment.current.of(zenMode ? createZenFocusPlugin() : []),
+        EditorView.domEventHandlers({
+          paste(event) {
+            const items = event.clipboardData?.items;
+            if (!items) return false;
+            for (const item of Array.from(items)) {
+              if (item.type.startsWith('image/')) {
+                const file = item.getAsFile();
+                if (file) {
+                  event.preventDefault();
+                  void attachMediaFile(file);
+                  return true;
+                }
+              }
+            }
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.focusChanged) {
             setEditorFocused(update.view.hasFocus);
@@ -291,15 +459,21 @@ export function MarkdownEditor() {
     setSelectionBar(null);
   }, []);
 
-  /** Мобильная панель быстрого форматирования (Accessory Bar): вставка или обёртка в редакторе. */
   const applyAccessoryAction = useCallback(
-    (action: 'wiki' | 'tag' | 'task' | 'bold' | 'italic' | 'code' | 'heading') => {
+    (action: 'wiki' | 'tag' | 'task' | 'bold' | 'italic' | 'code' | 'highlight' | 'math' | 'heading') => {
       const view = viewRef.current;
       if (!view) return;
       const sel = view.state.selection.main;
       playTick();
 
-      if (action === 'bold' || action === 'italic' || action === 'code' || action === 'wiki') {
+      if (
+        action === 'bold' ||
+        action === 'italic' ||
+        action === 'code' ||
+        action === 'wiki' ||
+        action === 'highlight' ||
+        action === 'math'
+      ) {
         const [prefix, suffix] =
           action === 'bold'
             ? ['**', '**']
@@ -307,6 +481,10 @@ export function MarkdownEditor() {
             ? ['*', '*']
             : action === 'code'
             ? ['`', '`']
+            : action === 'highlight'
+            ? ['==', '==']
+            : action === 'math'
+            ? ['$', '$']
             : ['[[', ']]'];
 
         if (!sel.empty) {
@@ -426,9 +604,55 @@ export function MarkdownEditor() {
   const noteTags = activeMeta?.tags ?? [];
 
   return (
-    <div className="relative h-full min-h-0 overflow-y-auto bg-canvas">
+    <div
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.types).includes('Files')) {
+          e.preventDefault();
+          setDragOverMedia(true);
+        }
+      }}
+      onDragLeave={() => setDragOverMedia(false)}
+      onDrop={(e) => {
+        setDragOverMedia(false);
+        const files = Array.from(e.dataTransfer.files);
+        const mediaFiles = files.filter(
+          (f) => f.type.startsWith('image/') || f.type.startsWith('audio/')
+        );
+        if (mediaFiles.length > 0) {
+          e.preventDefault();
+          for (const f of mediaFiles) void attachMediaFile(f);
+        }
+      }}
+      className={`relative h-full min-h-0 overflow-y-auto bg-canvas transition-shadow ${
+        dragOverMedia ? 'ring-2 ring-inset ring-accent' : ''
+      }`}
+    >
+      {/* Скрытые инпуты для добавления фото и аудио */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void attachMediaFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*,.webm,.ogg,.mp3,.m4a,.wav"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void attachMediaFile(f);
+          e.target.value = '';
+        }}
+      />
+
       <div ref={fadeWrapRef} className="min-h-full">
-        {/* Журнальная шапка метаданных (Editorial Craft) */}
+        {/* Журнальная шапка метаданных + кнопки медиа и экспорта PDF */}
         <div
           className={`mx-auto max-w-[760px] px-4 pb-2 pt-5 transition-opacity duration-300 sm:px-6 sm:pt-7 ${
             zenMode ? 'opacity-40 hover:opacity-100' : 'opacity-100'
@@ -467,9 +691,9 @@ export function MarkdownEditor() {
             </div>
           </div>
 
-          {/* Кликабельные теги заметки */}
-          {noteTags.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {/* Панель действий заметки: Фото, Голосовое, Экспорт в PDF */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {noteTags.map((tag) => (
                 <button
                   key={tag}
@@ -482,9 +706,59 @@ export function MarkdownEditor() {
                 </button>
               ))}
             </div>
-          )}
 
-          <div className="mt-4 h-px bg-line" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Добавить фото"
+                title="Вставить изображение (или Ctrl+V / Drag & Drop)"
+                onClick={() => {
+                  playTick();
+                  imageInputRef.current?.click();
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface px-3 text-[12px] font-medium text-fg-2 transition hover:bg-elevated hover:text-fg active:scale-95"
+              >
+                <ImagePlus className="h-3.5 w-3.5 text-accent" />
+                <span>Фото</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Записать голосовое"
+                title="Записать голосовое сообщение"
+                onClick={() => {
+                  playPop();
+                  setRecordingVoice(true);
+                }}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition active:scale-95 ${
+                  recordingVoice
+                    ? 'bg-rose-500/20 text-rose-400'
+                    : 'bg-surface text-fg-2 hover:bg-elevated hover:text-fg'
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5 text-rose-400" />
+                <span>Голосовое</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingPdf}
+                aria-label="Экспорт в PDF"
+                title="Экспортировать заметку в PDF (с кириллицей и формулами)"
+                onClick={() => void handleExportPdf()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface px-3 text-[12px] font-medium text-fg-2 transition hover:bg-elevated hover:text-fg active:scale-95 disabled:opacity-50"
+              >
+                {exportingPdf ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5 text-accent" />
+                )}
+                <span>Экспорт в PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3.5 h-px bg-line" />
         </div>
 
         {/* Редактор CodeMirror 6 */}
@@ -507,7 +781,7 @@ export function MarkdownEditor() {
             }}
             role="toolbar"
             aria-label="Форматирование выделенного текста"
-            className="z-50 flex items-center gap-1 rounded-full border border-line bg-elevated/95 p-1 shadow-modal backdrop-blur-md"
+            className="z-50 flex items-center gap-0.5 rounded-full border border-line bg-elevated/95 p-1 shadow-modal backdrop-blur-md"
           >
             <button
               type="button"
@@ -528,6 +802,26 @@ export function MarkdownEditor() {
               className="flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-active hover:text-fg active:scale-90"
             >
               <Italic className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              title="Маркер (==)"
+              aria-label="Маркер"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormat('==', '==')}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-amber-400 transition-colors hover:bg-active active:scale-90"
+            >
+              <Highlighter className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              title="Формула ($...$)"
+              aria-label="Формула"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormat('$', '$')}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-active hover:text-fg active:scale-90"
+            >
+              <Sigma className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -554,6 +848,7 @@ export function MarkdownEditor() {
           </motion.div>
         )}
       </AnimatePresence>
+
       {/* Мобильная панель быстрого форматирования в стиле Gemini (над клавиатурой) */}
       <AnimatePresence>
         {isMobile && (editorFocused || keyboardOpen) && (
@@ -573,9 +868,30 @@ export function MarkdownEditor() {
             className="fixed inset-x-2 z-40 flex items-center gap-1 rounded-full border border-line bg-elevated/95 p-1 shadow-float backdrop-blur-md"
           >
             <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1">
+              <button
+                type="button"
+                title="Фото"
+                aria-label="Фото"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => imageInputRef.current?.click()}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-accent active:scale-90"
+              >
+                <ImagePlus className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title="Голосовое"
+                aria-label="Голосовое"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setRecordingVoice(true)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-rose-400 active:scale-90"
+              >
+                <Mic className="h-4 w-4" />
+              </button>
               {[
                 { id: 'wiki', label: '[[', title: 'Вики-ссылка' },
-                { id: 'tag', label: '#', title: 'Тег' },
+                { id: 'highlight', label: '==', title: 'Маркер' },
+                { id: 'math', label: '$', title: 'Формула' },
                 { id: 'task', label: '- [ ]', title: 'Задача' },
                 { id: 'bold', label: '**', title: 'Жирный' },
                 { id: 'italic', label: '*', title: 'Курсив' },
@@ -590,7 +906,16 @@ export function MarkdownEditor() {
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() =>
                     applyAccessoryAction(
-                      btn.id as 'wiki' | 'tag' | 'task' | 'bold' | 'italic' | 'code' | 'heading'
+                      btn.id as
+                        | 'wiki'
+                        | 'tag'
+                        | 'task'
+                        | 'bold'
+                        | 'italic'
+                        | 'code'
+                        | 'highlight'
+                        | 'math'
+                        | 'heading'
                     )
                   }
                   className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-surface px-2.5 font-mono text-[12px] font-medium text-fg transition-[background-color,transform] duration-150 active:scale-90 active:bg-pill active:text-pill-fg"
@@ -613,6 +938,23 @@ export function MarkdownEditor() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Парящая капсула записи голосового */}
+      <VoiceRecorderPill
+        open={recordingVoice}
+        onCancel={() => setRecordingVoice(false)}
+        onSave={handleSaveVoice}
+      />
+
+      {/* Модальное окно обрезки изображения */}
+      <ImageCropModal
+        request={cropRequest}
+        onClose={() => setCropRequest(null)}
+        onApply={handleApplyCrop}
+      />
+
+      {/* Полноэкранный Lightbox просмотрщик */}
+      <ImageLightbox image={lightboxImage} onClose={() => setLightboxImage(null)} />
     </div>
   );
 }

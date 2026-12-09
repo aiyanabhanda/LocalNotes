@@ -13,16 +13,20 @@ function loadSoundPreference(): boolean {
 export interface UiPolishState {
   soundEnabled: boolean;
   zenMode: boolean;
+  readerFullscreen: boolean;
   prevPanels: { sidebar: boolean; right: boolean } | null;
 
   toggleSound: () => void;
   toggleZenMode: () => void;
   exitZenMode: () => void;
+  setReaderFullscreen: (enabled: boolean) => void;
+  toggleReaderFullscreen: () => void;
 }
 
 export const useUiPolishStore = create<UiPolishState>((set, get) => ({
   soundEnabled: loadSoundPreference(),
   zenMode: false,
+  readerFullscreen: false,
   prevPanels: null,
 
   toggleSound: () => {
@@ -57,5 +61,25 @@ export const useUiPolishStore = create<UiPolishState>((set, get) => ({
   exitZenMode: () => {
     if (!get().zenMode) return;
     get().toggleZenMode();
+  },
+
+  setReaderFullscreen: (enabled) => {
+    set({ readerFullscreen: enabled });
+    if (typeof document === 'undefined') return;
+    if (enabled) {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        void document.documentElement.requestFullscreen().catch(() => {
+          // Graceful fallback when Fullscreen API is blocked (e.g. headless browser)
+        });
+      }
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {
+        // Ignore
+      });
+    }
+  },
+
+  toggleReaderFullscreen: () => {
+    get().setReaderFullscreen(!get().readerFullscreen);
   },
 }));

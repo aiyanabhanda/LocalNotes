@@ -45,6 +45,8 @@ export interface SearchHit {
   line_number?: number;
 }
 
+export type DocumentKind = 'markdown' | 'pdf' | 'book' | 'other';
+
 export interface OpenTab {
   rel_path: string;
   title: string;
@@ -52,6 +54,16 @@ export interface OpenTab {
   saved_content: string;
   dirty: boolean;
   is_markdown: boolean;
+  kind: DocumentKind;
+}
+
+export interface ReadingProgress {
+  page: number;
+  total_pages: number;
+  chapter_index: number;
+  percent: number;
+  scroll_top: number;
+  updated_at_ms: number;
 }
 
 export interface DeviceInfo {

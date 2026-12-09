@@ -94,9 +94,20 @@ pub fn normalize_rel_str(raw: &str) -> String {
         .to_string()
 }
 
+pub fn is_hidden_dot_name(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+pub fn is_syncable_reading_progress(rel_path: &str) -> bool {
+    normalize_rel_str(rel_path) == ".localnotes/reading_progress.json"
+}
+
 pub fn is_ignored_system_rel(rel_path: &str) -> bool {
     let norm = normalize_rel_str(rel_path);
-    norm == ".localnotes" || norm.starts_with(".localnotes/")
+    if norm.is_empty() {
+        return true;
+    }
+    norm.split('/').any(|seg| seg.starts_with('.'))
 }
 
 pub fn resolve_vault_path(vault_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
@@ -107,13 +118,14 @@ pub fn resolve_vault_path(vault_root: &Path, rel_path: &str) -> Result<PathBuf, 
     if cleaned.contains('\0') {
         return Err("Invalid null byte in path".to_string());
     }
+    let allow_reading_progress = is_syncable_reading_progress(&cleaned);
     let p = Path::new(&cleaned);
     let mut normalized_parts = Vec::new();
     for comp in p.components() {
         match comp {
             Component::Normal(seg) => {
                 let seg_str = seg.to_string_lossy();
-                if seg_str == ".localnotes" {
+                if seg_str == ".localnotes" && !allow_reading_progress {
                     return Err("Access to .localnotes system directory is forbidden".to_string());
                 }
                 normalized_parts.push(seg_str.into_owned());

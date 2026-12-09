@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  BookOpen,
   ChevronRight,
   FilePlus2,
   FileText,
@@ -23,7 +24,7 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 import { useAppStore } from '../../store/useAppStore';
 import type { FileNode } from '../../types';
 import { pickDirectory } from '../../lib/ipc';
-import { isHiddenName } from '../../lib/paths';
+import { getFileBadge, isBookPath, isHiddenName, isPdfPath, stripDocumentExtension } from '../../lib/paths';
 import { toggleThemeSmooth } from '../../lib/theme';
 import { playPop, playTick } from '../../utils/sound';
 import { BACKDROP_VARIANTS, M3_EMPHASIZED_EASE, SPRING_PANEL, SPRING_SNAPPY } from '../../styles/motion';
@@ -53,6 +54,12 @@ function prepareTree(nodes: FileNode[], query: string): FileNode[] {
 function fileIcon(node: FileNode) {
   if (node.is_dir) return null;
   if (node.is_markdown) return <FileText className="h-[15px] w-[15px] shrink-0" />;
+  if (isPdfPath(node.rel_path)) {
+    return <FileText className="h-[15px] w-[15px] shrink-0 text-rose-400" />;
+  }
+  if (isBookPath(node.rel_path)) {
+    return <BookOpen className="h-[15px] w-[15px] shrink-0 text-amber-400" />;
+  }
   return <ImageIcon className="h-[15px] w-[15px] shrink-0" />;
 }
 
@@ -142,7 +149,9 @@ export function Sidebar() {
       const isRenaming = renamingPath === node.rel_path;
       const isDropHover = node.is_dir && dropTargetDir === node.rel_path;
       const expanded = node.is_dir && isExpanded(node.rel_path);
-      const label = node.is_markdown ? node.name.replace(/\.md$/i, '') : node.name;
+      const badge = node.is_dir ? null : getFileBadge(node.rel_path);
+      const isPdf = !node.is_dir && isPdfPath(node.rel_path);
+      const label = node.is_dir ? node.name : stripDocumentExtension(node.name);
 
       return (
         <div key={node.rel_path}>
@@ -238,7 +247,22 @@ export function Sidebar() {
                   className="h-6 w-full rounded-full bg-canvas px-2.5 text-[13px] text-fg outline-none ring-2 ring-accent/60"
                 />
               ) : (
-                <span className="truncate">{label}</span>
+                <>
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  {badge && (
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-wide ${
+                        isActive
+                          ? 'bg-black/15 text-pill-fg'
+                          : isPdf
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : 'bg-amber-500/15 text-amber-400'
+                      }`}
+                    >
+                      {badge}
+                    </span>
+                  )}
+                </>
               )}
 
               {node.is_conflict && !isRenaming && (

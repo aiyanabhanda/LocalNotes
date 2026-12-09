@@ -15,10 +15,24 @@ use crate::vault::{
     VaultSyncState,
 };
 use crate::AppState;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ReadingProgress {
+    pub page: usize,
+    pub total_pages: usize,
+    #[serde(default)]
+    pub chapter_index: usize,
+    #[serde(default)]
+    pub percent: f64,
+    #[serde(default)]
+    pub scroll_top: f64,
+    pub updated_at_ms: u64,
+}
 
 fn current_vault_root(state: &State<AppState>) -> Result<PathBuf, String> {
     let guard = state
@@ -302,6 +316,151 @@ pub fn save_attachment(
     fs::write(&abs, &bytes).map_err(|e| format!("Failed to write attachment: {e}"))?;
     rescan_and_store(&app, &state, &vault_root)?;
     Ok(candidate)
+}
+
+#[tauri::command]
+pub fn read_vault_binary(
+    state: State<AppState>,
+    rel_path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let vault_root = current_vault_root(&state)?;
+    let abs = resolve_vault_path(&vault_root, &rel_path)?;
+    let data = fs::read(&abs).map_err(|e| format!("Failed to read binary {rel_path}: {e}"))?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
+pub fn save_binary_file(
+    app: AppHandle,
+    state: State<AppState>,
+    rel_path: String,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    let vault_root = current_vault_root(&state)?;
+    let norm = normalize_rel_str(&rel_path);
+    let abs = resolve_vault_path(&vault_root, &norm)?;
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dirs: {e}"))?;
+    }
+    state.ignore_set.ignore_for(&norm, Duration::from_millis(600));
+    fs::write(&abs, &bytes).map_err(|e| format!("Failed to write binary {norm}: {e}"))?;
+    rescan_and_store(&app, &state, &vault_root)?;
+    Ok(norm)
+}
+
+#[tauri::command]
+pub fn save_exported_pdf(
+    app: AppHandle,
+    state: State<AppState>,
+    file_name: String,
+    bytes: Vec<u8>,
+    target_path: Option<String>,
+) -> Result<String, String> {
+    if let Some(custom) = target_path.filter(|s| !s.trim().is_empty()) {
+        let abs = PathBuf::from(&custom);
+        if let Some(parent) = abs.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create export dir: {e}"))?;
+        }
+        fs::write(&abs, &bytes).map_err(|e| format!("Failed to write PDF to {custom}: {e}"))?;
+        return Ok(custom);
+    }
+
+    let vault_root = current_vault_root(&state)?;
+    let safe: String = file_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let pdf_name = if safe.to_ascii_lowercase().ends_with(".pdf") {
+        safe
+    } else {
+        format!("{safe}.pdf")
+    };
+    let rel = format!("exports/{pdf_name}");
+    let abs = resolve_vault_path(&vault_root, &rel)?;
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create exports dir: {e}"))?;
+    }
+    state.ignore_set.ignore_for(&rel, Duration::from_millis(600));
+    fs::write(&abs, &bytes).map_err(|e| format!("Failed to write exported PDF: {e}"))?;
+    rescan_and_store(&app, &state, &vault_root)?;
+    Ok(abs.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn get_reading_progress(
+    state: State<AppState>,
+) -> Result<HashMap<String, ReadingProgress>, String> {
+    let vault_root = current_vault_root(&state)?;
+    let path = vault_root.join(".localnotes").join("reading_progress.json");
+    match fs::read_to_string(&path) {
+        Ok(raw) => Ok(serde_json::from_str(&raw).unwrap_or_default()),
+        Err(_) => Ok(HashMap::new()),
+    }
+}
+
+#[tauri::command]
+pub fn save_reading_progress(
+    state: State<AppState>,
+    rel_path: String,
+    progress: ReadingProgress,
+) -> Result<(), String> {
+    let vault_root = current_vault_root(&state)?;
+    ensure_vault_structure(&vault_root)?;
+    let path = vault_root.join(".localnotes").join("reading_progress.json");
+    let mut map: HashMap<String, ReadingProgress> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    map.insert(normalize_rel_str(&rel_path), progress);
+    let json = serde_json::to_string_pretty(&map)
+        .map_err(|e| format!("Failed to serialize reading_progress.json: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("Failed to write reading_progress.json: {e}"))
+}
+
+#[tauri::command]
+pub fn open_with_system_app(state: State<AppState>, rel_path: String) -> Result<(), String> {
+    let vault_root = current_vault_root(&state)?;
+    let abs = resolve_vault_path(&vault_root, &rel_path)?;
+    if !abs.exists() {
+        return Err(format!("Файл не найден: {rel_path}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &abs.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&abs)
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&abs)
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "android")]
+    {
+        Err(format!(
+            "Файл сохранён в хранилище: {}. Откройте его через системный файловый менеджер.",
+            abs.to_string_lossy()
+        ))
+    }
 }
 
 fn build_device_info(state: &State<AppState>) -> Result<DeviceInfo, String> {

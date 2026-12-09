@@ -1,7 +1,14 @@
 # Dependencies & build outputs
 node_modules/
 dist/
+target/
 src-tauri/target/
+release/
+
+# Compiled release installers (uploaded strictly to GitHub Releases)
+*.apk
+*.exe
+*.msi
 
 # Android / Gradle build outputs & caches
 src-tauri/gen/android/.gradle/

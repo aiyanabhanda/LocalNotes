@@ -1,9 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { FileText, Hash, Plus, Search, X } from 'lucide-react';
+import { BookOpen, FileText, Hash, Plus, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { invoke } from '../../lib/ipc';
-import { isHiddenPath } from '../../lib/paths';
+import { getFileBadge, isBookPath, isHiddenPath, isPdfPath } from '../../lib/paths';
 import { useAppStore } from '../../store/useAppStore';
 import type { SearchHit } from '../../types';
 import {
@@ -242,6 +242,9 @@ export function QuickSwitcher() {
                 <motion.div variants={LIST_STAGGER} initial="hidden" animate="visible">
                   {hits.map((hit, idx) => {
                     const active = idx === safeIndex;
+                    const badge = getFileBadge(hit.rel_path);
+                    const isPdf = isPdfPath(hit.rel_path);
+                    const isBook = isBookPath(hit.rel_path);
                     return (
                       <motion.li key={hit.rel_path} variants={LIST_ITEM} data-index={idx}>
                         <button
@@ -259,14 +262,39 @@ export function QuickSwitcher() {
                               className="absolute inset-0 rounded-full bg-pill"
                             />
                           )}
-                          <FileText
-                            className={`relative z-10 h-[18px] w-[18px] shrink-0 ${active ? '' : 'text-fg-3'}`}
-                          />
+                          {isBook ? (
+                            <BookOpen
+                              className={`relative z-10 h-[18px] w-[18px] shrink-0 ${
+                                active ? '' : 'text-amber-400'
+                              }`}
+                            />
+                          ) : (
+                            <FileText
+                              className={`relative z-10 h-[18px] w-[18px] shrink-0 ${
+                                active ? '' : isPdf ? 'text-rose-400' : 'text-fg-3'
+                              }`}
+                            />
+                          )}
                           <div className="relative z-10 min-w-0 flex-1">
-                            <div className="flex items-baseline justify-between gap-3">
-                              <span className="truncate text-[14.5px] font-medium">{hit.title}</span>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="truncate text-[14.5px] font-medium">{hit.title}</span>
+                                {badge && (
+                                  <span
+                                    className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-wide ${
+                                      active
+                                        ? 'bg-black/15 text-pill-fg'
+                                        : isPdf
+                                        ? 'bg-rose-500/15 text-rose-400'
+                                        : 'bg-amber-500/15 text-amber-400'
+                                    }`}
+                                  >
+                                    {badge}
+                                  </span>
+                                )}
+                              </div>
                               <span
-                                className={`shrink-0 font-mono text-[11px] ${active ? 'opacity-70' : 'text-fg-3'}`}
+                                className={`hidden shrink-0 font-mono text-[11px] sm:inline ${active ? 'opacity-70' : 'text-fg-3'}`}
                               >
                                 {hit.rel_path}
                               </span>

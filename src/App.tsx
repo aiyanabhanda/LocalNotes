@@ -12,11 +12,14 @@ import { RightPanel } from './components/layout/RightPanel';
 import { StatusBar } from './components/layout/StatusBar';
 import { MarkdownEditor } from './components/editor/MarkdownEditor';
 import { GraphView } from './components/graph/GraphView';
+import { PdfViewer } from './components/readers/PdfViewer';
+import { BookReader } from './components/readers/BookReader';
 import { QuickSwitcher } from './components/modals/QuickSwitcher';
 import { PairingModal } from './components/modals/PairingModal';
 import { SparkleIcon } from './components/ui/SparkleIcon';
 import { Tooltip } from './components/ui/Controls';
 import { useAppStore } from './store/useAppStore';
+import { useUiPolishStore } from './store/useUiPolishStore';
 import { FADE_UP, FADE_UP_STAGGER, M3_EMPHASIZED_EASE } from './styles/motion';
 import type { DiscoveredPeer, PairedPeer, SyncStatus, VaultIndex } from './types';
 
@@ -179,6 +182,15 @@ export default function App() {
   const viewMode = useAppStore((s) => s.viewMode);
   const theme = useAppStore((s) => s.theme);
   const errorMessage = useAppStore((s) => s.errorMessage);
+  const openTabs = useAppStore((s) => s.openTabs);
+  const activeTabPath = useAppStore((s) => s.activeTabPath);
+  const readerFullscreen = useUiPolishStore((s) => s.readerFullscreen);
+  const setReaderFullscreen = useUiPolishStore((s) => s.setReaderFullscreen);
+
+  const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
+  const isReaderTab =
+    viewMode !== 'graph' && (activeTab?.kind === 'pdf' || activeTab?.kind === 'book');
+  const hideChrome = readerFullscreen && isReaderTab;
 
   const initApp = useAppStore((s) => s.initApp);
   const selectVault = useAppStore((s) => s.selectVault);
@@ -186,6 +198,13 @@ export default function App() {
   const isMobile = useIsMobile();
   const resumeSyncTimerRef = useRef<number | null>(null);
   const lastResumeSyncRef = useRef<number>(0);
+
+  // Автоматически выходим из полноэкранного режима читалки при переключении на редактор/граф
+  useEffect(() => {
+    if (!isReaderTab && readerFullscreen) {
+      setReaderFullscreen(false);
+    }
+  }, [isReaderTab, readerFullscreen, setReaderFullscreen]);
 
   // Закрываем шторки по умолчанию при переходе в мобильный режим
   useEffect(() => {
@@ -363,17 +382,25 @@ export default function App() {
             )}
 
             <div className="flex min-h-0 flex-1 overflow-hidden">
-              <Sidebar />
+              {!hideChrome && <Sidebar />}
               <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
-                <TabBar />
+                {!hideChrome && <TabBar />}
                 <div className="min-h-0 flex-1 overflow-hidden">
-                  {viewMode === 'graph' ? <GraphView /> : <MarkdownEditor />}
+                  {viewMode === 'graph' ? (
+                    <GraphView />
+                  ) : activeTab?.kind === 'pdf' ? (
+                    <PdfViewer relPath={activeTab.rel_path} title={activeTab.title} />
+                  ) : activeTab?.kind === 'book' ? (
+                    <BookReader relPath={activeTab.rel_path} title={activeTab.title} />
+                  ) : (
+                    <MarkdownEditor />
+                  )}
                 </div>
               </main>
-              <RightPanel />
+              {!hideChrome && !isReaderTab && <RightPanel />}
             </div>
 
-            <StatusBar />
+            {!hideChrome && <StatusBar />}
             <QuickSwitcher />
             <PairingModal />
           </motion.div>

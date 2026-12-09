@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { invoke } from '../lib/ipc';
+import { getDocumentKind, stripDocumentExtension } from '../lib/paths';
 import type {
   BacklinkItem,
   DeviceInfo,
@@ -47,7 +48,7 @@ function applyThemeClass(theme: ThemeMode) {
 function titleFromRelPath(relPath: string): string {
   const parts = relPath.split('/');
   const fileName = parts[parts.length - 1] ?? relPath;
-  return fileName.replace(/\.md$/i, '');
+  return stripDocumentExtension(fileName);
 }
 
 function sanitizeNoteTarget(raw: string): string {
@@ -232,14 +233,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     try {
-      const content = await invoke<string>('read_note', { relPath });
+      const kind = getDocumentKind(relPath);
+      const content = kind === 'markdown' ? await invoke<string>('read_note', { relPath }) : '';
       const newTab: OpenTab = {
         rel_path: relPath,
         title: titleFromRelPath(relPath),
         content,
         saved_content: content,
         dirty: false,
-        is_markdown: relPath.toLowerCase().endsWith('.md'),
+        is_markdown: kind === 'markdown',
+        kind,
       };
       set((s) => ({
         openTabs: [...s.openTabs, newTab],
