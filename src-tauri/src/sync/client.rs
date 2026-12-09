@@ -1,10 +1,11 @@
+use crate::commands::ReadingProgress;
 use crate::config::{
     build_client_config, now_ms, upsert_paired_peer, CertVerifyMode, DeviceIdentity, PairedPeer,
 };
 use crate::sync::protocol::{
     decode_binary_chunk, encode_binary_chunk, FileChunkMeta, ManifestEntry, SyncMessage,
 };
-use crate::vault::scanner::{file_modified_ms, scan_vault, sha256_bytes};
+use crate::vault::scanner::{file_modified_ms, scan_vault, sha256_bytes, sha256_file};
 use crate::vault::watcher::IgnoreWatcherSet;
 use crate::vault::{
     ensure_vault_structure, is_ignored_system_rel, is_syncable_reading_progress, load_sync_state,
@@ -15,8 +16,9 @@ use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -75,12 +77,36 @@ pub fn format_conflict_path(rel_path: &str, device_name: &str, timestamp_ms: u64
         None => ("", rel_path),
     };
 
-    let (stem, ext) = match file_name.rfind('.') {
-        Some(dot) if dot > 0 => (&file_name[..dot], &file_name[dot..]),
-        _ => (file_name, ""),
+    let (stem, ext) = if file_name.to_ascii_lowercase().ends_with(".fb2.zip") && file_name.len() > 8 {
+        (&file_name[..file_name.len() - 8], &file_name[file_name.len() - 8..])
+    } else {
+        match file_name.rfind('.') {
+            Some(dot) if dot > 0 => (&file_name[..dot], &file_name[dot..]),
+            _ => (file_name, ""),
+        }
     };
 
     format!("{dir_prefix}{stem}.conflict-{dev}-{ts_str}{ext}")
+}
+
+/// Умное по-ключевое слияние JSON-прогресса чтения (без создания `.conflict-*` в `.localnotes/`).
+pub fn merge_reading_progress_json(local_bytes: &[u8], remote_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut merged: BTreeMap<String, ReadingProgress> =
+        serde_json::from_slice::<BTreeMap<String, ReadingProgress>>(local_bytes).unwrap_or_default();
+    let remote_map: BTreeMap<String, ReadingProgress> =
+        serde_json::from_slice::<BTreeMap<String, ReadingProgress>>(remote_bytes).unwrap_or_default();
+
+    for (key, r_prog) in remote_map {
+        match merged.get(&key) {
+            Some(l_prog) if l_prog.updated_at_ms > r_prog.updated_at_ms => {}
+            _ => {
+                merged.insert(key, r_prog);
+            }
+        }
+    }
+
+    serde_json::to_vec_pretty(&merged)
+        .map_err(|e| format!("Failed to serialize merged reading_progress.json: {e}"))
 }
 
 pub fn compute_sync_plan(
@@ -221,11 +247,10 @@ pub fn build_local_manifest(vault_root: &Path) -> Result<(Vec<ManifestEntry>, Va
         if rel.is_empty() || is_ignored_system_rel(&rel) {
             continue;
         }
-        let bytes = fs::read(path).map_err(|e| format!("Failed to read {rel}: {e}"))?;
+        let sha256 = sha256_file(path)?;
         let meta = entry
             .metadata()
             .map_err(|e| format!("Metadata error for {rel}: {e}"))?;
-        let sha256 = sha256_bytes(&bytes);
         let modified_ms = file_modified_ms(&meta);
         let size = meta.len();
 
@@ -501,6 +526,48 @@ where
                 .await?;
                 outcome.downloaded += 1;
             }
+            SyncAction::ResolveConflictRemoteNewer { rel_path, remote: _ }
+            | SyncAction::ResolveConflictLocalNewer { rel_path, remote: _ }
+                if is_syncable_reading_progress(&rel_path) =>
+            {
+                let (remote_bytes, meta) = request_and_receive_file(ws, &rel_path).await?;
+                let abs = resolve_vault_path(vault_root, &rel_path)?;
+                let local_bytes = fs::read(&abs).unwrap_or_default();
+                let merged_bytes = merge_reading_progress_json(&local_bytes, &remote_bytes)?;
+                let merged_sha = sha256_bytes(&merged_bytes);
+
+                let tmp_abs = abs.with_extension("json.tmp");
+                ignore_set.ignore_for(&rel_path, LOOP_IGNORE_DURATION);
+                fs::write(&tmp_abs, &merged_bytes)
+                    .map_err(|e| format!("Failed to write merged {rel_path}: {e}"))?;
+                fs::rename(&tmp_abs, &abs)
+                    .map_err(|e| format!("Failed to commit merged {rel_path}: {e}"))?;
+
+                sync_state.entries.insert(
+                    rel_path.clone(),
+                    StateEntry {
+                        rel_path: rel_path.clone(),
+                        sha256: merged_sha.clone(),
+                        // Acknowledge remote's sha256 if local also contributed changes so Turn 2 fast-forwards cleanly
+                        last_synced_sha256: Some(if merged_sha == meta.sha256 {
+                            merged_sha
+                        } else {
+                            meta.sha256.clone()
+                        }),
+                        updated_at_ms: now_ms(),
+                        deleted: false,
+                    },
+                );
+                save_sync_state(vault_root, &sync_state)?;
+                send_json_msg(
+                    ws,
+                    &SyncMessage::Ack {
+                        rel_path,
+                        sha256: meta.sha256,
+                    },
+                )
+                .await?;
+            }
             SyncAction::ResolveConflictRemoteNewer { rel_path, remote: _ } => {
                 let (remote_bytes, meta) = request_and_receive_file(ws, &rel_path).await?;
                 let abs = resolve_vault_path(vault_root, &rel_path)?;
@@ -641,17 +708,17 @@ where
         match msg {
             SyncMessage::FileRequest { rel_path } => {
                 let abs = resolve_vault_path(vault_root, &rel_path)?;
-                let data = fs::read(&abs)
-                    .map_err(|e| format!("Failed to read requested file {rel_path}: {e}"))?;
-                let meta_fs = fs::metadata(&abs).ok();
+                let sha256 = sha256_file(&abs)?;
+                let file = File::open(&abs)
+                    .map_err(|e| format!("Failed to open requested file {rel_path}: {e}"))?;
+                let meta_fs = file.metadata().ok();
                 let modified_ms = meta_fs
                     .as_ref()
                     .map(file_modified_ms)
                     .unwrap_or_else(now_ms);
-                let sha256 = sha256_bytes(&data);
-                let total_size = data.len() as u64;
+                let total_size = meta_fs.map(|m| m.len()).unwrap_or(0);
 
-                if data.is_empty() {
+                if total_size == 0 {
                     let chunk_meta = FileChunkMeta {
                         rel_path: rel_path.clone(),
                         offset: 0,
@@ -665,23 +732,41 @@ where
                         .await
                         .map_err(|e| format!("Failed to send empty chunk: {e}"))?;
                 } else {
-                    let mut offset = 0usize;
-                    while offset < data.len() {
-                        let end = (offset + CHUNK_SIZE).min(data.len());
-                        let is_last = end == data.len();
+                    let mut reader = BufReader::with_capacity(CHUNK_SIZE, file);
+                    let mut buf = vec![0u8; CHUNK_SIZE];
+                    let mut offset = 0u64;
+                    loop {
+                        let mut filled = 0usize;
+                        while filled < CHUNK_SIZE {
+                            let n = reader
+                                .read(&mut buf[filled..])
+                                .map_err(|e| format!("Failed to read chunk for {rel_path}: {e}"))?;
+                            if n == 0 {
+                                break;
+                            }
+                            filled += n;
+                        }
+                        if filled == 0 {
+                            break;
+                        }
+                        let next_offset = offset + filled as u64;
+                        let is_last = next_offset >= total_size;
                         let chunk_meta = FileChunkMeta {
                             rel_path: rel_path.clone(),
-                            offset: offset as u64,
+                            offset,
                             total_size,
                             sha256: sha256.clone(),
                             modified_ms,
                             is_last,
                         };
-                        let frame = encode_binary_chunk(&chunk_meta, &data[offset..end])?;
+                        let frame = encode_binary_chunk(&chunk_meta, &buf[..filled])?;
                         ws.send(Message::Binary(frame.into()))
                             .await
                             .map_err(|e| format!("Failed to send file chunk: {e}"))?;
-                        offset = end;
+                        offset = next_offset;
+                        if is_last {
+                            break;
+                        }
                     }
                 }
                 uploaded_count += 1;
@@ -1279,5 +1364,81 @@ mod tests {
         assert_eq!(res4.uploaded, 0);
         assert_eq!(res4.trashed, 0);
         assert!(res4.conflicts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_e2e_reading_progress_concurrent_merge() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let app_data_a = TestDir::new();
+        let app_data_b = TestDir::new();
+        let vault_a = TestDir::new();
+        let vault_b = TestDir::new();
+        ensure_vault_structure(vault_a.path()).unwrap();
+        ensure_vault_structure(vault_b.path()).unwrap();
+
+        let id_a = generate_device_identity(Some("TabletA".to_string())).unwrap();
+        let id_b = generate_device_identity(Some("PhoneB".to_string())).unwrap();
+        let pairing_a = PairingManager::default();
+        let ignore_a = IgnoreWatcherSet::default();
+        let ignore_b = IgnoreWatcherSet::default();
+
+        let vault_path_a = Arc::new(Mutex::new(Some(vault_a.path().to_path_buf())));
+        let ctx_a = Arc::new(ServerContext {
+            identity: id_a.clone(),
+            app_data_dir: app_data_a.path().to_path_buf(),
+            pairing: pairing_a.clone(),
+            vault_path: vault_path_a,
+            ignore_set: ignore_a.clone(),
+            app_handle: None,
+        });
+        let port_a = start_wss_server("127.0.0.1:0", ctx_a).await.unwrap();
+        let pin = pairing_a.generate_pin();
+        let fp_short_a: String = id_a.cert_fingerprint.chars().take(16).collect();
+        let paired_a_on_b =
+            pair_with_peer_over_wss(&id_b, "127.0.0.1", port_a, &fp_short_a, &pin.pin)
+                .await
+                .unwrap();
+
+        // Both devices independently record reading progress for different books (and one overlapping older/newer)
+        fs::write(
+            vault_a.path().join(".localnotes").join("reading_progress.json"),
+            r#"{"bookA.fb2":{"page":12,"total_pages":50,"chapter_index":1,"percent":24.0,"scroll_top":0.0,"updated_at_ms":2000},"shared.pdf":{"page":5,"total_pages":10,"chapter_index":0,"percent":50.0,"scroll_top":0.0,"updated_at_ms":1000}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_b.path().join(".localnotes").join("reading_progress.json"),
+            r#"{"bookB.epub":{"page":4,"total_pages":20,"chapter_index":2,"percent":20.0,"scroll_top":0.0,"updated_at_ms":2500},"shared.pdf":{"page":9,"total_pages":10,"chapter_index":0,"percent":90.0,"scroll_top":0.0,"updated_at_ms":3000}}"#,
+        )
+        .unwrap();
+
+        let res = sync_with_peer(
+            &id_b,
+            app_data_b.path(),
+            vault_b.path(),
+            &ignore_b,
+            &paired_a_on_b,
+            "127.0.0.1",
+            port_a,
+        )
+        .await
+        .unwrap();
+
+        assert!(res.conflicts.is_empty());
+
+        let raw_a = fs::read_to_string(vault_a.path().join(".localnotes").join("reading_progress.json")).unwrap();
+        let raw_b = fs::read_to_string(vault_b.path().join(".localnotes").join("reading_progress.json")).unwrap();
+        let map_a: BTreeMap<String, ReadingProgress> = serde_json::from_str(&raw_a).unwrap();
+        let map_b: BTreeMap<String, ReadingProgress> = serde_json::from_str(&raw_b).unwrap();
+
+        assert_eq!(map_a.len(), 3);
+        assert_eq!(map_b.len(), 3);
+        assert_eq!(map_a["bookA.fb2"].page, 12);
+        assert_eq!(map_a["bookB.epub"].page, 4);
+        assert_eq!(map_a["shared.pdf"].page, 9);
+        assert_eq!(map_b["bookA.fb2"].page, 12);
+        assert_eq!(map_b["bookB.epub"].page, 4);
+        assert_eq!(map_b["shared.pdf"].page, 9);
     }
 }

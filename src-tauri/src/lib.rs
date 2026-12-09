@@ -21,18 +21,20 @@ use crate::vault::{
     VaultSyncState,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 pub struct AppState {
     pub app_data_dir: PathBuf,
+    pub android_document_dir: Option<PathBuf>,
     pub identity: DeviceIdentity,
     pub vault_path: Arc<Mutex<Option<PathBuf>>>,
     pub vault_index: Mutex<Option<VaultIndex>>,
     pub watcher: Mutex<Option<VaultWatcher>>,
     pub ignore_set: IgnoreWatcherSet,
+    pub reading_progress_lock: Arc<Mutex<()>>,
     pub pairing: PairingManager,
     pub discovered_peers: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
     pub listen_port: Arc<Mutex<u16>>,
@@ -40,20 +42,36 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(app_data_dir: PathBuf, identity: DeviceIdentity) -> Self {
+    pub fn new(
+        app_data_dir: PathBuf,
+        android_document_dir: Option<PathBuf>,
+        identity: DeviceIdentity,
+    ) -> Self {
         Self {
             app_data_dir,
+            android_document_dir,
             identity,
             vault_path: Arc::new(Mutex::new(None)),
             vault_index: Mutex::new(None),
             watcher: Mutex::new(None),
             ignore_set: IgnoreWatcherSet::default(),
+            reading_progress_lock: Arc::new(Mutex::new(())),
             pairing: PairingManager::default(),
             discovered_peers: Arc::new(Mutex::new(HashMap::new())),
             listen_port: Arc::new(Mutex::new(0)),
             discovery_handle: Arc::new(Mutex::new(None)),
         }
     }
+}
+
+pub fn resolve_android_default_vault(app_data_dir: &Path, doc_dir: Option<&Path>) -> PathBuf {
+    let base_dir = doc_dir
+        .filter(|dir| {
+            let candidate = dir.join("LocalNotesVault");
+            candidate.is_dir() || std::fs::create_dir_all(&candidate).is_ok()
+        })
+        .unwrap_or(app_data_dir);
+    base_dir.join("LocalNotesVault")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -70,11 +88,16 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from(".localnotes-data"));
             let _ = std::fs::create_dir_all(&app_data_dir);
+            let android_document_dir = app.path().document_dir().ok();
 
             let identity = load_or_create_identity(&app_data_dir)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                .map_err(std::io::Error::other)?;
 
-            let state = AppState::new(app_data_dir.clone(), identity.clone());
+            let state = AppState::new(
+                app_data_dir.clone(),
+                android_document_dir.clone(),
+                identity.clone(),
+            );
             let settings = load_settings(&app_data_dir);
 
             if let Some(last_path) = settings.last_vault_path {
@@ -116,13 +139,10 @@ pub fn run() {
                     .and_then(|g| g.clone())
                     .is_some();
                 if !has_vault {
-                    let base_dir = app
-                        .path()
-                        .document_dir()
-                        .ok()
-                        .filter(|dir| std::fs::create_dir_all(dir.join("LocalNotesVault")).is_ok())
-                        .unwrap_or_else(|| app_data_dir.clone());
-                    let android_vault = base_dir.join("LocalNotesVault");
+                    let android_vault = resolve_android_default_vault(
+                        &app_data_dir,
+                        android_document_dir.as_deref(),
+                    );
                     if ensure_vault_structure(&android_vault).is_ok() {
                         let _ = generate_welcome_notes(&android_vault);
                         if !state_file_path(&android_vault).exists() {

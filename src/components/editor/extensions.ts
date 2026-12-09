@@ -34,6 +34,18 @@ interface SelRange {
 const AUDIO_EXT_RE = /\.(webm|ogg|mp3|m4a|wav)$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp)$/i;
 
+function livePosFromWidget(view: EditorView, dom: HTMLElement, fallback: number): number {
+  try {
+    const pos = view.posAtDOM(dom);
+    if (typeof pos === 'number' && pos >= 0 && pos <= view.state.doc.length) {
+      return pos;
+    }
+  } catch {
+    // fallback below
+  }
+  return Math.max(0, Math.min(view.state.doc.length, fallback));
+}
+
 class CheckboxWidget extends WidgetType {
   constructor(
     private readonly checked: boolean,
@@ -55,13 +67,17 @@ class CheckboxWidget extends WidgetType {
     input.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const slice = view.state.doc.sliceString(this.bracketFrom, this.bracketFrom + 3);
+      const basePos = livePosFromWidget(view, input, this.bracketFrom);
+      const line = view.state.doc.lineAt(Math.min(view.state.doc.length, basePos));
+      const m = /^(\s*[-*+]\s+)\[([ xX])\]/.exec(line.text);
+      const from = m ? line.from + m[1].length : basePos;
+      const slice = view.state.doc.sliceString(from, from + 3);
       if (slice.length === 3 && slice.startsWith('[') && slice.endsWith(']')) {
         playTick();
         view.dispatch({
           changes: {
-            from: this.bracketFrom,
-            to: this.bracketFrom + 3,
+            from,
+            to: from + 3,
             insert: this.checked ? '[ ]' : '[x]',
           },
         });
@@ -85,7 +101,11 @@ class KatexWidget extends WidgetType {
   }
 
   eq(other: KatexWidget): boolean {
-    return other.expr === this.expr && other.displayMode === this.displayMode;
+    return (
+      other.expr === this.expr &&
+      other.displayMode === this.displayMode &&
+      other.sourcePos === this.sourcePos
+    );
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -104,8 +124,11 @@ class KatexWidget extends WidgetType {
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      const livePos = livePosFromWidget(view, el, this.sourcePos);
       view.dispatch({
-        selection: { anchor: Math.min(view.state.doc.length, this.sourcePos + (this.displayMode ? 2 : 1)) },
+        selection: {
+          anchor: Math.min(view.state.doc.length, livePos + (this.displayMode ? 2 : 1)),
+        },
       });
       view.focus();
     });
@@ -177,6 +200,7 @@ class MarkdownTableWidget extends WidgetType {
 
   eq(other: MarkdownTableWidget): boolean {
     return (
+      other.sourceFrom === this.sourceFrom &&
       other.headers.join('|') === this.headers.join('|') &&
       other.rows.map((r) => r.join('|')).join('\n') ===
         this.rows.map((r) => r.join('|')).join('\n')
@@ -249,7 +273,8 @@ class MarkdownTableWidget extends WidgetType {
     wrap.appendChild(table);
 
     wrap.addEventListener('click', () => {
-      view.dispatch({ selection: { anchor: this.sourceFrom } });
+      const livePos = livePosFromWidget(view, wrap, this.sourceFrom);
+      view.dispatch({ selection: { anchor: livePos } });
       view.focus();
     });
     return wrap;
@@ -266,8 +291,7 @@ class ImageEmbedWidget extends WidgetType {
     private readonly alt: string,
     private readonly widthPx: number | null,
     private readonly from: number,
-    private readonly to: number,
-    private readonly isWiki: boolean
+    private readonly to: number
   ) {
     super();
   }
@@ -315,16 +339,27 @@ class ImageEmbedWidget extends WidgetType {
         });
     }
 
+    const resolveEmbedRange = (): { from: number; to: number } => {
+      const base = livePosFromWidget(view, figure, this.from);
+      const line = view.state.doc.lineAt(Math.min(view.state.doc.length, base));
+      const trimmed = line.text.trim();
+      if (trimmed.startsWith('![[') || trimmed.startsWith('![')) {
+        const startOff = Math.max(0, line.text.indexOf('!'));
+        return { from: line.from + startOff, to: line.to };
+      }
+      return {
+        from: Math.max(0, Math.min(view.state.doc.length, this.from)),
+        to: Math.max(0, Math.min(view.state.doc.length, this.to)),
+      };
+    };
+
     const commitWidth = (nextWidthPx: number) => {
       const clamped = Math.max(120, Math.min(720, Math.round(nextWidthPx)));
-      const currentSlice = view.state.doc.sliceString(this.from, this.to);
-      let replacement = `![[${this.relPath}|${clamped}]]`;
-      if (!this.isWiki && !currentSlice.startsWith('![[')) {
-        replacement = `![[${this.relPath}|${clamped}]]`;
-      }
+      const range = resolveEmbedRange();
+      const replacement = `![[${this.relPath}|${clamped}]]`;
       playTick();
       view.dispatch({
-        changes: { from: this.from, to: this.to, insert: replacement },
+        changes: { from: range.from, to: range.to, insert: replacement },
       });
     };
 
@@ -380,14 +415,15 @@ class ImageEmbedWidget extends WidgetType {
       e.preventDefault();
       e.stopPropagation();
       if (!resolvedUrl) return;
+      const range = resolveEmbedRange();
       playPop();
       window.dispatchEvent(
         new CustomEvent('localnotes:crop-image', {
           detail: {
             relPath: this.relPath,
             imageUrl: resolvedUrl,
-            from: this.from,
-            to: this.to,
+            from: range.from,
+            to: range.to,
             width: this.widthPx ?? undefined,
           },
         })
@@ -539,10 +575,19 @@ class AudioEmbedWidget extends WidgetType {
       e.preventDefault();
       e.stopPropagation();
       playTick();
-      view.dispatch({ changes: { from: this.from, to: this.to, insert: '' } });
+      audio.pause();
+      const base = livePosFromWidget(view, pill, this.from);
+      const line = view.state.doc.lineAt(Math.min(view.state.doc.length, base));
+      const startOff = Math.max(0, line.text.indexOf('!'));
+      const from = line.text.includes('![[') || line.text.includes('![') ? line.from + startOff : this.from;
+      const to = line.text.includes('![[') || line.text.includes('![') ? line.to : this.to;
+      view.dispatch({ changes: { from, to, insert: '' } });
     });
 
+    let probingDuration = false;
+
     const syncUI = () => {
+      if (probingDuration) return;
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
       const cur = audio.currentTime || 0;
       timeEl.textContent = `${fmtAudioTime(cur)} / ${fmtAudioTime(dur)}`;
@@ -553,7 +598,30 @@ class AudioEmbedWidget extends WidgetType {
       });
     };
 
-    audio.addEventListener('loadedmetadata', syncUI);
+    const resolveInfinityDuration = () => {
+      if (audio.duration === Infinity && !probingDuration) {
+        probingDuration = true;
+        const finishProbe = () => {
+          audio.removeEventListener('timeupdate', finishProbe);
+          audio.removeEventListener('seeked', finishProbe);
+          probingDuration = false;
+          audio.currentTime = 0;
+          syncUI();
+        };
+        audio.addEventListener('timeupdate', finishProbe);
+        audio.addEventListener('seeked', finishProbe);
+        try {
+          audio.currentTime = 1e101;
+        } catch {
+          probingDuration = false;
+        }
+      } else {
+        syncUI();
+      }
+    };
+
+    audio.addEventListener('loadedmetadata', resolveInfinityDuration);
+    audio.addEventListener('durationchange', syncUI);
     audio.addEventListener('timeupdate', syncUI);
     audio.addEventListener('ended', () => {
       playBtn.textContent = '▶';
@@ -590,6 +658,19 @@ class AudioEmbedWidget extends WidgetType {
     pill.appendChild(delBtn);
     pill.appendChild(audio);
     return pill;
+  }
+
+  destroy(dom: HTMLElement): void {
+    const audio = dom.querySelector('audio');
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        // ignore cleanup errors
+      }
+    }
   }
 
   ignoreEvent(): boolean {
@@ -664,9 +745,7 @@ function collectLineDecorations(
     let relPath = '';
     let alt = '';
     let widthPx: number | null = null;
-    let isWiki = false;
     if (wikiEmbed) {
-      isWiki = true;
       const parts = wikiEmbed[1].split('|');
       relPath = parts[0].trim();
       if (parts[1]) {
@@ -696,7 +775,7 @@ function collectLineDecorations(
         absFrom,
         absTo,
         Decoration.replace({
-          widget: new ImageEmbedWidget(relPath, alt, widthPx, absFrom, absTo, isWiki),
+          widget: new ImageEmbedWidget(relPath, alt, widthPx, absFrom, absTo),
         })
       );
       return;

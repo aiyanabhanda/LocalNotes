@@ -43,6 +43,29 @@ export const isAndroid = (): boolean => {
   return /android/i.test(navigator.userAgent);
 };
 
+/** Быстрое конвертирование Uint8Array -> base64 без переполнения стека и Array.from. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+export async function saveAttachmentBytes(fileName: string, bytes: Uint8Array): Promise<string> {
+  if (isNative()) {
+    return invoke<string>('save_attachment', {
+      fileName,
+      bytesBase64: bytesToBase64(bytes),
+    });
+  }
+  return invoke<string>('save_attachment', {
+    fileName,
+    bytes,
+  });
+}
+
 export interface PickDirectoryOptions {
   title?: string;
 }
@@ -97,12 +120,13 @@ const attachmentPendingCache = new Map<string, Promise<string>>();
 
 export function invalidateAttachmentCache(relPath?: string): void {
   if (relPath) {
-    const existing = attachmentUrlCache.get(relPath);
+    const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const existing = attachmentUrlCache.get(norm);
     if (existing) {
       URL.revokeObjectURL(existing);
-      attachmentUrlCache.delete(relPath);
+      attachmentUrlCache.delete(norm);
     }
-    attachmentPendingCache.delete(relPath);
+    attachmentPendingCache.delete(norm);
     return;
   }
   attachmentUrlCache.forEach((url) => URL.revokeObjectURL(url));
@@ -136,30 +160,58 @@ export async function getAttachmentObjectUrl(relPath: string): Promise<string> {
   return promise;
 }
 
-export async function saveExportedPdf(fileName: string, pdfBytes: Uint8Array): Promise<string> {
+/**
+ * На десктопе заранее запрашивает место сохранения PDF (до рендера),
+ * возвращая null, если пользователь отменил диалог.
+ */
+export async function pickPdfSaveTarget(fileName: string): Promise<{ cancelled: boolean; targetPath: string | null }> {
+  const cleanName = fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+  if (!isNative() || isAndroid()) {
+    return { cancelled: false, targetPath: null };
+  }
+  try {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const chosen = await save({
+      defaultPath: cleanName,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+    });
+    if (chosen === null) {
+      return { cancelled: true, targetPath: null };
+    }
+    return { cancelled: false, targetPath: typeof chosen === 'string' && chosen ? chosen : null };
+  } catch {
+    return { cancelled: false, targetPath: null };
+  }
+}
+
+export async function saveExportedPdf(
+  fileName: string,
+  pdfBytes: Uint8Array,
+  presetTargetPath: string | null = null
+): Promise<string> {
   const cleanName = fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`;
 
   if (isNative()) {
-    let targetPath: string | null = null;
-    if (!isAndroid()) {
+    const savedPath = await invoke<string>('save_exported_pdf', {
+      fileName: cleanName,
+      bytesBase64: bytesToBase64(pdfBytes),
+      targetPath: presetTargetPath,
+    });
+
+    // На Android дополнительно предлагаем системное меню «Поделиться» чтобы сохранить в Загрузки / открыть в PDF-ридере
+    if (isAndroid() && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
-        const { save } = await import('@tauri-apps/plugin-dialog');
-        const chosen = await save({
-          defaultPath: cleanName,
-          filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
-        });
-        if (typeof chosen === 'string' && chosen) {
-          targetPath = chosen;
+        const copy = new Uint8Array(pdfBytes.byteLength);
+        copy.set(pdfBytes);
+        const file = new File([copy], cleanName, { type: 'application/pdf' });
+        if (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: cleanName, files: [file] });
         }
       } catch {
-        // Fallback to saving into Vault exports/
+        // Игнорируем отмену Share Sheet — файл всё равно уже сохранён в Vault/exports
       }
     }
-    return invoke<string>('save_exported_pdf', {
-      fileName: cleanName,
-      bytes: Array.from(pdfBytes),
-      targetPath,
-    });
+    return savedPath;
   }
 
   // Browser fallback: trigger genuine downloadable PDF file

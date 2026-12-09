@@ -1,7 +1,7 @@
 import katex from 'katex';
 import { toCanvas } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import { getAttachmentObjectUrl, saveExportedPdf } from './ipc';
+import { getAttachmentObjectUrl, pickPdfSaveTarget, saveExportedPdf } from './ipc';
 
 function escapeHtml(s: string): string {
   return s
@@ -32,24 +32,57 @@ const CALLOUT_STYLE: Record<string, { border: string; bg: string; title: string;
   quote: { border: '#5f6368', bg: '#f8fafc', title: 'Цитата', color: '#444746' },
 };
 
-async function resolveImageDataUrl(relPath: string): Promise<string | null> {
-  try {
-    const objUrl = await getAttachmentObjectUrl(relPath);
-    const resp = await fetch(objUrl);
-    const blob = await resp.blob();
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('FileReader error'));
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('FileReader error'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function resolveImageDataUrl(rawPath: string): Promise<string | null> {
+  const cleaned = rawPath.trim().replace(/^<|>$/g, '');
+  if (!cleaned) return null;
+
+  if (/^data:/i.test(cleaned)) {
+    return cleaned;
   }
+  if (/^(https?:|blob:)/i.test(cleaned)) {
+    try {
+      const resp = await fetch(cleaned);
+      return await blobToDataUrl(await resp.blob());
+    } catch {
+      return null;
+    }
+  }
+
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(cleaned);
+    } catch {
+      return cleaned;
+    }
+  })();
+
+  const candidates = [decoded];
+  if (!decoded.includes('/')) {
+    candidates.push(`attachments/${decoded}`);
+  }
+
+  for (const rel of candidates) {
+    try {
+      const objUrl = await getAttachmentObjectUrl(rel);
+      const resp = await fetch(objUrl);
+      return await blobToDataUrl(await resp.blob());
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 function formatInlineMarkdown(raw: string): string {
-  // Protect inline code & inline math first
   const tokens: string[] = [];
   const hold = (html: string) => {
     const idx = tokens.length;
@@ -93,7 +126,7 @@ function formatInlineMarkdown(raw: string): string {
   return s.replace(/\u0000TOK(\d+)\u0000/g, (_, i) => tokens[Number(i)] ?? '');
 }
 
-async function renderMarkdownToPrintHtml(markdown: string, title: string): Promise<string> {
+async function renderMarkdownToPrintBlocks(markdown: string): Promise<string[]> {
   const lines = markdown.split(/\r?\n/);
   const parts: string[] = [];
   let i = 0;
@@ -118,7 +151,7 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
       }
       i += 1;
       parts.push(
-        `<pre style="page-break-inside:avoid;background:#f0f4f9;padding:14px 18px;border-radius:14px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.65;overflow-x:auto;margin:12px 0;white-space:pre-wrap;color:#1f1f1f;">${escapeHtml(codeLines.join('\n'))}</pre>`
+        `<pre style="background:#f0f4f9;padding:14px 18px;border-radius:14px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.65;overflow-x:auto;margin:10px 0;white-space:pre-wrap;color:#1f1f1f;">${escapeHtml(codeLines.join('\n'))}</pre>`
       );
       continue;
     }
@@ -128,7 +161,7 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
       if (trimmed.length > 4 && trimmed.endsWith('$$')) {
         const expr = trimmed.slice(2, -2);
         parts.push(
-          `<div style="page-break-inside:avoid;margin:14px 0;text-align:center;">${renderKatexHtml(expr, true)}</div>`
+          `<div style="margin:12px 0;text-align:center;">${renderKatexHtml(expr, true)}</div>`
         );
         i += 1;
         continue;
@@ -147,21 +180,21 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
         i += 1;
       }
       parts.push(
-        `<div style="page-break-inside:avoid;margin:14px 0;text-align:center;">${renderKatexHtml(mathLines.join('\n'), true)}</div>`
+        `<div style="margin:12px 0;text-align:center;">${renderKatexHtml(mathLines.join('\n'), true)}</div>`
       );
       continue;
     }
 
     // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      parts.push('<hr style="border:none;border-top:1px solid #d7dce2;margin:18px 0;" />');
+      parts.push('<hr style="border:none;border-top:1px solid #d7dce2;margin:16px 0;" />');
       i += 1;
       continue;
     }
 
-    // Embedded image ![[path|width]] or ![alt](path)
+    // Embedded image ![[path|width]] or ![alt](<path with spaces>) or ![alt](path)
     const wikiImg = /^!\[\[([^\[\]\n]+?)\]\]$/.exec(trimmed);
-    const mdImg = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
+    const mdImg = /^!\[([^\]]*)\]\((?:<([^>\n]+)>|([^)\n]+))\)$/.exec(trimmed);
     if (wikiImg || mdImg) {
       let relPath = '';
       let widthPx: number | null = null;
@@ -171,19 +204,19 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
         const parsedW = w ? parseInt(w.trim(), 10) : NaN;
         if (!Number.isNaN(parsedW) && parsedW > 40) widthPx = parsedW;
       } else if (mdImg) {
-        relPath = mdImg[2].trim();
+        relPath = (mdImg[2] ?? mdImg[3] ?? '').trim().replace(/\s+"[^"]*"$/, '');
       }
       const lower = relPath.toLowerCase();
       if (/\.(webm|ogg|mp3|m4a|wav)$/.test(lower)) {
         parts.push(
-          `<div style="page-break-inside:avoid;display:inline-flex;align-items:center;gap:8px;background:#f0f4f9;border:1px solid #dde3ea;border-radius:999px;padding:7px 14px;font-size:12.5px;color:#444746;margin:10px 0;">🎙 Голосовое сообщение: ${escapeHtml(relPath.split('/').pop() ?? relPath)}</div>`
+          `<div style="display:inline-flex;align-items:center;gap:8px;background:#f0f4f9;border:1px solid #dde3ea;border-radius:999px;padding:7px 14px;font-size:12.5px;color:#444746;margin:10px 0;">🎙 Голосовое сообщение: ${escapeHtml(relPath.split('/').pop() ?? relPath)}</div>`
         );
       } else {
         const dataUrl = await resolveImageDataUrl(relPath);
         if (dataUrl) {
-          const wStyle = widthPx ? `width:${Math.min(widthPx, 680)}px;max-width:100%;` : 'max-width:100%;';
+          const wStyle = widthPx ? `width:${Math.min(widthPx, 628)}px;max-width:100%;` : 'max-width:100%;';
           parts.push(
-            `<figure style="page-break-inside:avoid;margin:14px 0;"><img src="${dataUrl}" style="${wStyle}height:auto;border-radius:14px;display:block;" /></figure>`
+            `<figure style="margin:12px 0;"><img src="${dataUrl}" style="${wStyle}max-height:820px;height:auto;border-radius:14px;display:block;object-fit:contain;" /></figure>`
           );
         }
       }
@@ -204,7 +237,7 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
         i += 1;
       }
       parts.push(
-        `<div style="page-break-inside:avoid;border-left:4px solid ${style.border};background:${style.bg};border-radius:14px;padding:12px 16px;margin:14px 0;">
+        `<div style="border-left:4px solid ${style.border};background:${style.bg};border-radius:14px;padding:12px 16px;margin:12px 0;">
           <div style="font-weight:700;font-size:13.5px;color:${style.color};margin-bottom:4px;">${escapeHtml(customTitle)}</div>
           <div style="font-size:14px;line-height:1.65;color:#1f1f1f;">${bodyLines.map((l) => formatInlineMarkdown(l)).join('<br/>')}</div>
         </div>`
@@ -220,7 +253,7 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
         i += 1;
       }
       parts.push(
-        `<blockquote style="page-break-inside:avoid;border-left:3px solid #0b57d0;background:#f0f4f9;border-radius:0 12px 12px 0;padding:10px 14px;margin:12px 0;color:#444746;font-style:italic;">${qLines.map((l) => formatInlineMarkdown(l)).join('<br/>')}</blockquote>`
+        `<blockquote style="border-left:3px solid #0b57d0;background:#f0f4f9;border-radius:0 12px 12px 0;padding:10px 14px;margin:10px 0;color:#444746;font-style:italic;">${qLines.map((l) => formatInlineMarkdown(l)).join('<br/>')}</blockquote>`
       );
       continue;
     }
@@ -248,7 +281,7 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
       const ths = headers
         .map(
           (h) =>
-            `<th style="text-align:left;padding:8px 12px;background:#f0f4f9;border-bottom:1.5px solid #d0d7de;font-weight:600;">${formatInlineMarkdown(h)}</th>`
+            `<th style="text-align:left;padding:8px 12px;background:#f0f4f9;border-bottom:1.5px solid #d0d7de;font-weight:600;color:#1f1f1f;">${formatInlineMarkdown(h)}</th>`
         )
         .join('');
       const trs = rows
@@ -257,13 +290,13 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
             `<tr>${r
               .map(
                 (c) =>
-                  `<td style="padding:8px 12px;border-bottom:1px solid #e5e9f0;">${formatInlineMarkdown(c)}</td>`
+                  `<td style="padding:8px 12px;border-bottom:1px solid #e5e9f0;color:#1f1f1f;">${formatInlineMarkdown(c)}</td>`
               )
               .join('')}</tr>`
         )
         .join('');
       parts.push(
-        `<table style="page-break-inside:avoid;width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px;border:1px solid #e5e9f0;border-radius:10px;overflow:hidden;"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`
+        `<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px;border:1px solid #e5e9f0;border-radius:10px;overflow:hidden;"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`
       );
       continue;
     }
@@ -274,13 +307,13 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
       const level = heading[1].length;
       const sizes = [28, 22, 18, 16, 15, 14];
       parts.push(
-        `<h${level} style="page-break-after:avoid;font-size:${sizes[level - 1]}px;font-weight:700;letter-spacing:-0.02em;margin:${level === 1 ? '4px 0 12px' : '18px 0 8px'};color:#1f1f1f;line-height:1.3;">${formatInlineMarkdown(heading[2])}</h${level}>`
+        `<h${level} style="font-size:${sizes[level - 1]}px;font-weight:700;letter-spacing:-0.02em;margin:${level === 1 ? '4px 0 12px' : '16px 0 8px'};color:#1f1f1f;line-height:1.3;">${formatInlineMarkdown(heading[2])}</h${level}>`
       );
       i += 1;
       continue;
     }
 
-    // Bullet / Task list
+    // Bullet / Task list (явно задаём list-style-type против Tailwind Preflight)
     if (/^[-*+]\s+/.test(trimmed)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
@@ -289,14 +322,18 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
         if (task) {
           const checked = task[1].toLowerCase() === 'x';
           items.push(
-            `<li style="list-style:none;margin:4px 0;"><span style="display:inline-block;width:14px;height:14px;border-radius:999px;border:1.5px solid #0b57d0;background:${checked ? '#0b57d0' : 'transparent'};color:#fff;font-size:10px;line-height:12px;text-align:center;margin-right:8px;">${checked ? '✓' : ''}</span>${formatInlineMarkdown(task[2])}</li>`
+            `<li style="list-style-type:none;display:block;margin:4px 0;"><span style="display:inline-block;width:14px;height:14px;border-radius:999px;border:1.5px solid #0b57d0;background:${checked ? '#0b57d0' : 'transparent'};color:#fff;font-size:10px;line-height:12px;text-align:center;margin-right:8px;">${checked ? '✓' : ''}</span>${formatInlineMarkdown(task[2])}</li>`
           );
         } else {
-          items.push(`<li style="margin:4px 0;">${formatInlineMarkdown(itemRaw)}</li>`);
+          items.push(
+            `<li style="list-style-type:disc;display:list-item;margin:4px 0;">${formatInlineMarkdown(itemRaw)}</li>`
+          );
         }
         i += 1;
       }
-      parts.push(`<ul style="margin:8px 0 12px;padding-left:20px;line-height:1.7;">${items.join('')}</ul>`);
+      parts.push(
+        `<ul style="list-style-type:disc;list-style-position:outside;margin:8px 0 10px;padding-left:22px;line-height:1.7;">${items.join('')}</ul>`
+      );
       continue;
     }
 
@@ -305,53 +342,104 @@ async function renderMarkdownToPrintHtml(markdown: string, title: string): Promi
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
         const itemRaw = lines[i].trim().replace(/^\d+\.\s+/, '');
-        items.push(`<li style="margin:4px 0;">${formatInlineMarkdown(itemRaw)}</li>`);
+        items.push(
+          `<li style="list-style-type:decimal;display:list-item;margin:4px 0;">${formatInlineMarkdown(itemRaw)}</li>`
+        );
         i += 1;
       }
-      parts.push(`<ol style="margin:8px 0 12px;padding-left:22px;line-height:1.7;">${items.join('')}</ol>`);
+      parts.push(
+        `<ol style="list-style-type:decimal;list-style-position:outside;margin:8px 0 10px;padding-left:24px;line-height:1.7;">${items.join('')}</ol>`
+      );
       continue;
     }
 
     // Normal paragraph
-    parts.push(`<p style="margin:8px 0;line-height:1.72;font-size:14.5px;color:#1f1f1f;">${formatInlineMarkdown(trimmed)}</p>`);
+    parts.push(
+      `<p style="margin:8px 0;line-height:1.72;font-size:14.5px;color:#1f1f1f;">${formatInlineMarkdown(trimmed)}</p>`
+    );
     i += 1;
   }
 
-  return `
-    <div style="width:720px;padding:42px 46px;background:#ffffff;color:#1f1f1f;font-family:'Plus Jakarta Sans','Segoe UI',system-ui,sans-serif;box-sizing:border-box;">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:12px;margin-bottom:20px;border-bottom:1px solid #e2e8f0;font-size:11.5px;color:#747775;">
-        <span>LocalNotes · ${escapeHtml(title)}</span>
-        <span>${new Date().toLocaleDateString('ru-RU')}</span>
-      </div>
-      ${parts.join('\n')}
-    </div>
+  return parts;
+}
+
+const PRINT_PAGE_W = 720;
+const PRINT_PAGE_H = Math.round((720 * 297) / 210); // ~1018px matches exact A4 aspect ratio
+
+function createPrintPageElement(title: string, pageNum: number): { page: HTMLDivElement; body: HTMLDivElement } {
+  const page = document.createElement('div');
+  page.style.cssText = `
+    width:${PRINT_PAGE_W}px;
+    height:${PRINT_PAGE_H}px;
+    padding:38px 46px 34px 46px;
+    background:#ffffff;
+    color:#1f1f1f;
+    color-scheme:light;
+    font-family:'Plus Jakarta Sans','Segoe UI',system-ui,sans-serif;
+    box-sizing:border-box;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
   `;
+
+  const header = document.createElement('div');
+  header.style.cssText =
+    'display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;margin-bottom:16px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#747775;flex-shrink:0;';
+  header.innerHTML = `<span>LocalNotes · ${escapeHtml(title)}</span><span>${new Date().toLocaleDateString('ru-RU')} · Стр. ${pageNum}</span>`;
+
+  const body = document.createElement('div');
+  body.style.cssText = 'flex:1;overflow:hidden;';
+
+  page.appendChild(header);
+  page.appendChild(body);
+  return { page, body };
 }
 
 /**
  * Экспортирует Markdown-заметку в высокочёткий многостраничный A4 PDF
- * со 100% сохранением кириллицы, KaTeX-формул, коллаутов, таблиц и изображений.
+ * с постраничной вёрсткой (без обрезки строк и без превышения лимита GPU текстур на Android)
+ * и 100% сохранением кириллицы, KaTeX-формул, коллаутов, таблиц и изображений.
+ * Возвращает null, если пользователь отменил выбор пути на десктопе.
  */
-export async function exportNoteToPdf(title: string, markdown: string): Promise<string> {
-  const html = await renderMarkdownToPrintHtml(markdown, title);
+export async function exportNoteToPdf(title: string, markdown: string): Promise<string | null> {
+  const safeName = title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'LocalNotes';
+  const targetPick = await pickPdfSaveTarget(`${safeName}.pdf`);
+  if (targetPick.cancelled) {
+    return null;
+  }
+
+  const blockHtmls = await renderMarkdownToPrintBlocks(markdown);
 
   const host = document.createElement('div');
-  host.style.position = 'fixed';
-  host.style.left = '-10000px';
-  host.style.top = '0';
-  host.style.width = '720px';
-  host.style.background = '#ffffff';
-  host.style.color = '#1f1f1f';
-  host.style.zIndex = '-1';
-  host.innerHTML = html;
+  host.style.cssText = `
+    position:fixed;
+    left:-10000px;
+    top:0;
+    width:${PRINT_PAGE_W}px;
+    background:#ffffff;
+    color:#1f1f1f;
+    color-scheme:light;
+    z-index:-1;
+    --text-primary:#1f1f1f;
+    --text-secondary:#444746;
+    --text-muted:#747775;
+    --bg-canvas:#ffffff;
+    --bg-surface:#f0f4f9;
+    --border-subtle:#e2e8f0;
+  `;
   document.body.appendChild(host);
 
   try {
-    // Wait for fonts & images inside the offscreen container
+    // Собираем черновой контейнер всех блоков чтобы дождаться шрифтов и картинок
+    const staging = document.createElement('div');
+    staging.style.width = `${PRINT_PAGE_W - 92}px`;
+    staging.innerHTML = blockHtmls.join('\n');
+    host.appendChild(staging);
+
     if (document.fonts?.ready) {
       await document.fonts.ready;
     }
-    const imgs = Array.from(host.querySelectorAll('img'));
+    const imgs = Array.from(staging.querySelectorAll('img'));
     await Promise.all(
       imgs.map(
         (img) =>
@@ -363,12 +451,26 @@ export async function exportNoteToPdf(title: string, markdown: string): Promise<
       )
     );
 
-    const targetEl = host.firstElementChild as HTMLElement;
-    const canvas = await toCanvas(targetEl, {
-      pixelRatio: 2,
-      backgroundColor: '#ffffff',
-      cacheBust: true,
-    });
+    const blocks = Array.from(staging.children) as HTMLElement[];
+    host.removeChild(staging);
+
+    // Постраничная раскладка: переносим целый блок на следующую страницу, если он не помещается по высоте
+    const pages: HTMLDivElement[] = [];
+    let current = createPrintPageElement(title, 1);
+    host.appendChild(current.page);
+    pages.push(current.page);
+
+    for (const block of blocks) {
+      current.body.appendChild(block);
+      const overflows = current.body.scrollHeight > current.body.clientHeight + 2;
+      if (overflows && current.body.children.length > 1) {
+        current.body.removeChild(block);
+        current = createPrintPageElement(title, pages.length + 1);
+        host.appendChild(current.page);
+        pages.push(current.page);
+        current.body.appendChild(block);
+      }
+    }
 
     const pdf = new jsPDF({
       orientation: 'portrait',
@@ -376,42 +478,31 @@ export async function exportNoteToPdf(title: string, markdown: string): Promise<
       format: 'a4',
       compress: true,
     });
-
     const pageW = pdf.internal.pageSize.getWidth(); // 210mm
     const pageH = pdf.internal.pageSize.getHeight(); // 297mm
-    const margin = 8;
-    const contentW = pageW - margin * 2;
-    const contentH = pageH - margin * 2;
 
-    const pxPerMm = canvas.width / contentW;
-    const pageSliceHeightPx = Math.floor(contentH * pxPerMm);
-
-    let offsetY = 0;
-    let pageIndex = 0;
-    while (offsetY < canvas.height) {
-      const sliceH = Math.min(pageSliceHeightPx, canvas.height - offsetY);
-      const pageCanvas = document.createElement('canvas');
-      pageCanvas.width = canvas.width;
-      pageCanvas.height = sliceH;
-      const ctx = pageCanvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
-        ctx.drawImage(canvas, 0, offsetY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
-      }
-
-      if (pageIndex > 0) pdf.addPage();
-      const sliceHm = sliceH / pxPerMm;
-      pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', margin, margin, contentW, sliceHm, undefined, 'FAST');
-
-      offsetY += sliceH;
-      pageIndex += 1;
+    for (let idx = 0; idx < pages.length; idx += 1) {
+      const pageCanvas = await toCanvas(pages[idx], {
+        pixelRatio: 2,
+        backgroundColor: '#ffffff',
+        cacheBust: false,
+      });
+      if (idx > 0) pdf.addPage();
+      pdf.addImage(
+        pageCanvas.toDataURL('image/png'),
+        'PNG',
+        0,
+        0,
+        pageW,
+        pageH,
+        undefined,
+        'FAST'
+      );
     }
 
     const pdfArrayBuffer = pdf.output('arraybuffer');
     const pdfBytes = new Uint8Array(pdfArrayBuffer);
-    const safeName = title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'LocalNotes';
-    return await saveExportedPdf(`${safeName}.pdf`, pdfBytes);
+    return await saveExportedPdf(`${safeName}.pdf`, pdfBytes, targetPick.targetPath);
   } finally {
     document.body.removeChild(host);
   }

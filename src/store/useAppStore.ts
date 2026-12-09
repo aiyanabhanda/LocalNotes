@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { invoke } from '../lib/ipc';
-import { getDocumentKind, stripDocumentExtension } from '../lib/paths';
+import { invalidateAttachmentCache, invoke } from '../lib/ipc';
+import { getDocumentKind, isBookPath, isPdfPath, stripDocumentExtension } from '../lib/paths';
 import type {
   BacklinkItem,
   DeviceInfo,
@@ -37,6 +37,10 @@ function applyThemeClass(theme: ThemeMode) {
     if (meta) {
       meta.content = theme === 'dark' ? '#131314' : '#ffffff';
     }
+    const nativeBridge = (
+      window as Window & { LocalNotesNative?: { setSystemTheme?: (isDark: boolean) => void } }
+    ).LocalNotesNative;
+    nativeBridge?.setSystemTheme?.(theme === 'dark');
   }
   try {
     localStorage.setItem('localnotes_theme', theme);
@@ -93,7 +97,7 @@ export interface AppStoreState {
   closeTab: (relPath: string) => void;
   setActiveTab: (relPath: string) => void;
   updateTabContent: (relPath: string, content: string) => void;
-  saveNote: (relPath: string) => Promise<void>;
+  saveNote: (relPath: string, contentOverride?: string) => Promise<void>;
   saveActiveNoteAndSync: () => Promise<void>;
   createNewNote: (folderPath?: string) => Promise<void>;
   createItem: (relPath: string, isDir: boolean, initialContent?: string) => Promise<void>;
@@ -258,16 +262,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const clean = sanitizeNoteTarget(target);
     if (!clean) return;
     const lower = clean.toLowerCase();
-    const lowerMd = lower.endsWith('.md') ? lower : `${lower}.md`;
+    const lowerNoMd = lower.replace(/\.md$/i, '');
+    const lowerMd = `${lowerNoMd}.md`;
 
     const notes = get().notes;
     const found =
-      notes.find((n) => n.rel_path.toLowerCase() === lowerMd) ??
       notes.find((n) => n.rel_path.toLowerCase() === lower) ??
-      notes.find((n) => n.title.toLowerCase() === lower.replace(/\.md$/i, ''));
+      notes.find((n) => n.rel_path.toLowerCase() === lowerMd) ??
+      notes.find((n) => stripDocumentExtension(n.rel_path).toLowerCase() === lowerNoMd) ??
+      notes.find((n) => (n.rel_path.split('/').pop() ?? '').toLowerCase() === lower) ??
+      notes.find((n) => n.title.toLowerCase() === stripDocumentExtension(lower));
 
     if (found) {
       await get().openNote(found.rel_path);
+      return;
+    }
+
+    // Не создаём .md-файл для несуществующего PDF или электронной книги
+    if (isPdfPath(clean) || isBookPath(clean)) {
+      set({ errorMessage: `Файл «${clean}» не найден в хранилище` });
       return;
     }
 
@@ -287,6 +300,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   closeTab: (relPath) => {
+    const closing = get().openTabs.find((t) => t.rel_path === relPath);
+    if (closing?.dirty && closing.kind === 'markdown') {
+      void get().saveNote(relPath, closing.content);
+    }
     set((s) => {
       const idx = s.openTabs.findIndex((t) => t.rel_path === relPath);
       if (idx === -1) return s;
@@ -319,11 +336,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ),
     })),
 
-  saveNote: async (relPath) => {
+  saveNote: async (relPath, contentOverride) => {
     const tab = get().openTabs.find((t) => t.rel_path === relPath);
-    if (!tab) return;
+    const contentToSave = contentOverride ?? tab?.content;
+    if (contentToSave === undefined) return;
+    if (tab && tab.kind !== 'markdown') return;
     try {
-      const contentToSave = tab.content;
       const index = await invoke<VaultIndex>('write_note', {
         relPath,
         content: contentToSave,
@@ -461,10 +479,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   handleFilesUpdatedEvent: async (changedPaths) => {
+    for (const p of changedPaths) {
+      invalidateAttachmentCache(p);
+    }
     const changedSet = new Set(changedPaths);
     const tabs = get().openTabs;
     for (const tab of tabs) {
-      if (!changedSet.has(tab.rel_path) || tab.dirty) continue;
+      if (!changedSet.has(tab.rel_path) || tab.dirty || tab.kind !== 'markdown') continue;
       try {
         const freshContent = await invoke<string>('read_note', { relPath: tab.rel_path });
         set((s) => ({

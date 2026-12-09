@@ -193,15 +193,20 @@ function parseFb2Xml(xmlText: string, fallbackTitle: string): ParsedBook {
   const titleInfo = doc.getElementsByTagName('title-info')[0];
   const title = (titleInfo ? getTagText(titleInfo, 'book-title') : '') || fallbackTitle;
 
-  const authorEl = titleInfo?.getElementsByTagName('author')[0];
-  const authorParts = authorEl
-    ? [
-        getTagText(authorEl, 'first-name'),
-        getTagText(authorEl, 'middle-name'),
-        getTagText(authorEl, 'last-name'),
-      ].filter(Boolean)
-    : [];
-  const author = authorParts.join(' ') || 'Неизвестный автор';
+  const authorEls = titleInfo ? Array.from(titleInfo.getElementsByTagName('author')) : [];
+  const authorNames = authorEls
+    .map((a) =>
+      [
+        getTagText(a, 'first-name'),
+        getTagText(a, 'middle-name'),
+        getTagText(a, 'last-name'),
+        getTagText(a, 'nickname'),
+      ]
+        .filter(Boolean)
+        .join(' ')
+    )
+    .filter(Boolean);
+  const author = authorNames.join(', ') || 'Неизвестный автор';
 
   // Встроенные изображения (<binary id="..." content-type="...">base64</binary>)
   const binaries = new Map<string, string>();
@@ -275,8 +280,15 @@ function parseFb2Xml(xmlText: string, fallbackTitle: string): ParsedBook {
 
 function resolveRelativePath(baseDir: string, rel: string): string {
   const cleanRel = rel.split('#')[0].split('?')[0];
+  const decodedRel = (() => {
+    try {
+      return decodeURIComponent(cleanRel);
+    } catch {
+      return cleanRel;
+    }
+  })();
   const stack = baseDir ? baseDir.split('/').filter(Boolean) : [];
-  for (const part of cleanRel.split('/')) {
+  for (const part of decodedRel.split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') stack.pop();
     else stack.push(part);
@@ -284,12 +296,58 @@ function resolveRelativePath(baseDir: string, rel: string): string {
   return stack.join('/');
 }
 
+function findZipEntry(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
+  const direct = zip.file(targetPath);
+  if (direct) return direct;
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(targetPath);
+    } catch {
+      return targetPath;
+    }
+  })();
+  if (decoded !== targetPath) {
+    const decFile = zip.file(decoded);
+    if (decFile) return decFile;
+  }
+  const lowerTarget = decoded.toLowerCase();
+  const key = Object.keys(zip.files).find((k) => !zip.files[k].dir && k.toLowerCase() === lowerTarget);
+  return key ? zip.file(key) : null;
+}
+
+/** Строгий DOM-санитайзер HTML для сторонних книг (.epub / .mobi / .azw3) против XSS. */
+function sanitizeBookHtml(root: Element): void {
+  root
+    .querySelectorAll('script, style, link, iframe, object, embed, form, meta, base')
+    .forEach((el) => el.remove());
+
+  const all = [root, ...Array.from(root.querySelectorAll('*'))];
+  for (const el of all) {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim().toLowerCase();
+      if (name.startsWith('on')) {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (
+        (name === 'href' || name === 'src' || name === 'xlink:href') &&
+        (val.startsWith('javascript:') ||
+          val.startsWith('vbscript:') ||
+          (val.startsWith('data:') && !val.startsWith('data:image/')))
+      ) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+}
+
 async function parseEpubBytes(bytes: Uint8Array, fallbackTitle: string): Promise<ParsedBook> {
   const zip = await JSZip.loadAsync(bytes);
   const parser = new DOMParser();
 
   // 1. META-INF/container.xml -> путь к .opf
-  const containerFile = zip.file('META-INF/container.xml');
+  const containerFile = findZipEntry(zip, 'META-INF/container.xml');
   let opfPath = '';
   if (containerFile) {
     const xml = await containerFile.async('string');
@@ -297,53 +355,77 @@ async function parseEpubBytes(bytes: Uint8Array, fallbackTitle: string): Promise
     opfPath =
       cDoc.getElementsByTagName('rootfile')[0]?.getAttribute('full-path') ?? '';
   }
-  if (!opfPath) {
+  if (!opfPath || !findZipEntry(zip, opfPath)) {
     opfPath = Object.keys(zip.files).find((k) => k.toLowerCase().endsWith('.opf')) ?? '';
   }
-  if (!opfPath || !zip.file(opfPath)) {
+  const opfFile = opfPath ? findZipEntry(zip, opfPath) : null;
+  if (!opfPath || !opfFile) {
     throw new Error('Не найден OPF-манифест внутри EPUB');
   }
 
   const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
-  const opfXml = await zip.file(opfPath)!.async('string');
+  const opfXml = await opfFile.async('string');
   const opfDoc = parser.parseFromString(opfXml, 'application/xml');
 
   const title =
     opfDoc.getElementsByTagName('dc:title')[0]?.textContent?.trim() ||
     opfDoc.getElementsByTagName('title')[0]?.textContent?.trim() ||
     fallbackTitle;
+  const creators = Array.from(opfDoc.getElementsByTagName('dc:creator'))
+    .map((c) => c.textContent?.trim())
+    .filter((s): s is string => Boolean(s));
   const author =
-    opfDoc.getElementsByTagName('dc:creator')[0]?.textContent?.trim() ||
+    creators.join(', ') ||
     opfDoc.getElementsByTagName('creator')[0]?.textContent?.trim() ||
     'Неизвестный автор';
 
-  const manifest = new Map<string, { href: string; mediaType: string }>();
+  const manifest = new Map<string, { href: string; mediaType: string; properties: string }>();
   for (const item of Array.from(opfDoc.getElementsByTagName('item'))) {
     const id = item.getAttribute('id');
     const href = item.getAttribute('href');
     const mediaType = item.getAttribute('media-type') || '';
-    if (id && href) manifest.set(id, { href, mediaType });
+    const properties = item.getAttribute('properties') || '';
+    if (id && href) manifest.set(id, { href, mediaType, properties });
   }
 
-  // Извлекаем заголовки глав из NCX если есть
+  // Извлекаем заголовки глав из EPUB 2 NCX или EPUB 3 Nav
   const tocLabels = new Map<string, string>();
   const ncxEntry = Array.from(manifest.values()).find(
     (m) => m.mediaType.includes('ncx') || m.href.toLowerCase().endsWith('.ncx')
   );
   if (ncxEntry) {
     const ncxPath = resolveRelativePath(opfDir, ncxEntry.href);
-    const ncxFile = zip.file(ncxPath);
+    const ncxFile = findZipEntry(zip, ncxPath);
     if (ncxFile) {
       const ncxDoc = parser.parseFromString(await ncxFile.async('string'), 'application/xml');
+      const ncxDir = ncxPath.includes('/') ? ncxPath.slice(0, ncxPath.lastIndexOf('/')) : '';
       for (const np of Array.from(ncxDoc.getElementsByTagName('navPoint'))) {
         const lbl = np.getElementsByTagName('text')[0]?.textContent?.trim();
         const src = np.getElementsByTagName('content')[0]?.getAttribute('src');
         if (lbl && src) {
-          const full = resolveRelativePath(
-            ncxPath.includes('/') ? ncxPath.slice(0, ncxPath.lastIndexOf('/')) : '',
-            src
-          );
+          const full = resolveRelativePath(ncxDir, src);
           tocLabels.set(full.toLowerCase(), lbl);
+        }
+      }
+    }
+  }
+  const navEntry = Array.from(manifest.values()).find((m) =>
+    m.properties.split(/\s+/).includes('nav')
+  );
+  if (navEntry && tocLabels.size === 0) {
+    const navPath = resolveRelativePath(opfDir, navEntry.href);
+    const navFile = findZipEntry(zip, navPath);
+    if (navFile) {
+      const navDoc = parser.parseFromString(await navFile.async('string'), 'text/html');
+      const navDir = navPath.includes('/') ? navPath.slice(0, navPath.lastIndexOf('/')) : '';
+      for (const a of Array.from(navDoc.querySelectorAll('nav a[href]'))) {
+        const lbl = a.textContent?.replace(/\s+/g, ' ').trim();
+        const href = a.getAttribute('href');
+        if (lbl && href) {
+          const full = resolveRelativePath(navDir, href);
+          if (!tocLabels.has(full.toLowerCase())) {
+            tocLabels.set(full.toLowerCase(), lbl);
+          }
         }
       }
     }
@@ -358,7 +440,7 @@ async function parseEpubBytes(bytes: Uint8Array, fallbackTitle: string): Promise
     const item = manifest.get(spineIds[i]);
     if (!item) continue;
     const itemPath = resolveRelativePath(opfDir, item.href);
-    const f = zip.file(itemPath);
+    const f = findZipEntry(zip, itemPath);
     if (!f) continue;
 
     const rawHtml = await f.async('string');
@@ -366,23 +448,38 @@ async function parseEpubBytes(bytes: Uint8Array, fallbackTitle: string): Promise
     const body = htmlDoc.body;
     if (!body) continue;
 
-    // Удаляем скрипты и стили
-    body.querySelectorAll('script, style, link').forEach((el) => el.remove());
+    // Санитизируем HTML перед вставкой в DOM
+    sanitizeBookHtml(body);
 
-    // Разрешаем встроенные картинки главы в data URLs
+    // Разрешаем встроенные картинки (<img> и SVG <image>) в data URLs
     const itemDir = itemPath.includes('/') ? itemPath.slice(0, itemPath.lastIndexOf('/')) : '';
     const imgs = Array.from(body.querySelectorAll('img'));
     for (const img of imgs) {
       const src = img.getAttribute('src');
       if (!src || /^(https?:|data:)/i.test(src)) continue;
       const imgPath = resolveRelativePath(itemDir, src);
-      const imgFile = zip.file(imgPath);
+      const imgFile = findZipEntry(zip, imgPath);
+      if (imgFile) {
+        const b64 = await imgFile.async('base64');
+        const ext = imgPath.split('.').pop()?.toLowerCase() ?? 'png';
+        const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'svg' ? 'image/svg+xml' : `image/${ext}`;
+        img.setAttribute('src', `data:${mime};base64,${b64}`);
+        img.classList.add('book-img');
+      }
+    }
+    for (const svgImg of Array.from(body.querySelectorAll('svg image'))) {
+      const href = svgImg.getAttribute('xlink:href') ?? svgImg.getAttribute('href');
+      if (!href || /^(https?:|data:)/i.test(href)) continue;
+      const imgPath = resolveRelativePath(itemDir, href);
+      const imgFile = findZipEntry(zip, imgPath);
       if (imgFile) {
         const b64 = await imgFile.async('base64');
         const ext = imgPath.split('.').pop()?.toLowerCase() ?? 'png';
         const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
-        img.setAttribute('src', `data:${mime};base64,${b64}`);
-        img.classList.add('book-img');
+        const replacement = htmlDoc.createElement('img');
+        replacement.src = `data:${mime};base64,${b64}`;
+        replacement.className = 'book-img';
+        svgImg.closest('svg')?.replaceWith(replacement);
       }
     }
 
@@ -563,7 +660,7 @@ function parseMobiBytes(bytes: Uint8Array, fallbackTitle: string, fmt: string): 
     const rawHtml = decodeTextBytes(merged);
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
-    doc.body?.querySelectorAll('script, style').forEach((el) => el.remove());
+    if (doc.body) sanitizeBookHtml(doc.body);
     const cleanHtml = doc.body?.innerHTML?.trim() || `<p>${escapeHtml(rawHtml)}</p>`;
     return {
       title: fallbackTitle,

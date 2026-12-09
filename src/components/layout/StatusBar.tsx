@@ -9,7 +9,8 @@ import {
   Wifi,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useIsMobile } from '../../hooks/useIsMobile';
+import { useIsMobile, useVisualViewport } from '../../hooks/useIsMobile';
+import { getFileBadge } from '../../lib/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useUiPolishStore } from '../../store/useUiPolishStore';
 import { M3_EMPHASIZED_EASE } from '../../styles/motion';
@@ -41,6 +42,21 @@ export function StatusBar() {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const popoverAnchorRef = useRef<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
+  const { keyboardOpen } = useVisualViewport();
+  const popoverOpenRef = useRef(popoverOpen);
+  popoverOpenRef.current = popoverOpen;
+
+  useEffect(() => {
+    const onBackClose = (e: Event) => {
+      const ce = e as CustomEvent<{ handled: boolean }>;
+      if (popoverOpenRef.current) {
+        setPopoverOpen(false);
+        ce.detail.handled = true;
+      }
+    };
+    window.addEventListener('localnotes:close-statusbar-popover', onBackClose);
+    return () => window.removeEventListener('localnotes:close-statusbar-popover', onBackClose);
+  }, []);
 
   // Закрываем поповер при клике снаружи или по Escape
   useEffect(() => {
@@ -65,14 +81,21 @@ export function StatusBar() {
   }, [popoverOpen]);
 
   const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
-  const wordCount = activeTab
-    ? activeTab.content.trim().split(/\s+/).filter(Boolean).length
-    : 0;
+  const wordCount =
+    activeTab && activeTab.kind === 'markdown'
+      ? activeTab.content.trim().split(/\s+/).filter(Boolean).length
+      : 0;
   const readingMin = Math.max(1, Math.ceil(wordCount / 190));
+  const docBadge = activeTab ? getFileBadge(activeTab.rel_path) : null;
 
   const isSyncing = syncStatus.state === 'syncing';
   const isError = syncStatus.state === 'error';
   const peersCount = discoveredPeers.length;
+
+  // Скрываем StatusBar при открытой экранной клавиатуре на смартфоне, чтобы не сжимать редактор
+  if (isMobile && keyboardOpen) {
+    return null;
+  }
 
   return (
     <footer
@@ -242,7 +265,11 @@ export function StatusBar() {
 
         <span className="inline-flex h-[30px] items-center rounded-full bg-surface px-3 font-mono text-[11.5px] text-fg-2 md:h-[26px]">
           {activeTab
-            ? isMobile
+            ? activeTab.kind === 'pdf'
+              ? 'PDF-документ'
+              : activeTab.kind === 'book'
+              ? `Книга · ${docBadge ?? 'E-Book'}`
+              : isMobile
               ? `${wordCount} слов`
               : `${wordCount} слов · ~${readingMin} мин чтения`
             : isMobile

@@ -17,9 +17,45 @@ use crate::vault::{
 use crate::AppState;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
+
+fn decode_base64_payload(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() || b == b'=' {
+            continue;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err("Invalid base64 byte in payload".to_string()),
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn resolve_payload_bytes(
+    bytes: Option<Vec<u8>>,
+    bytes_base64: Option<String>,
+) -> Result<Vec<u8>, String> {
+    if let Some(b64) = bytes_base64 {
+        return decode_base64_payload(&b64);
+    }
+    bytes.ok_or_else(|| "Missing binary payload".to_string())
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReadingProgress {
@@ -47,7 +83,7 @@ fn current_vault_root(state: &State<AppState>) -> Result<PathBuf, String> {
 fn rescan_and_store(
     app: &AppHandle,
     state: &State<AppState>,
-    vault_root: &PathBuf,
+    vault_root: &Path,
 ) -> Result<VaultIndex, String> {
     let index = scan_vault(vault_root)?;
     if let Ok(mut idx_guard) = state.vault_index.lock() {
@@ -77,7 +113,10 @@ pub fn select_vault(
         #[cfg(target_os = "android")]
         {
             if path.trim().is_empty() || path.starts_with("content://") {
-                state.app_data_dir.join("LocalNotesVault")
+                crate::resolve_android_default_vault(
+                    &state.app_data_dir,
+                    state.android_document_dir.as_deref(),
+                )
             } else {
                 PathBuf::from(&path)
             }
@@ -215,7 +254,8 @@ pub fn rename_item(
     if !old_abs.exists() {
         return Err(format!("Source does not exist: {old_norm}"));
     }
-    if new_abs.exists() {
+    let is_case_only_rename = old_norm.eq_ignore_ascii_case(&new_norm) && old_norm != new_norm;
+    if new_abs.exists() && !is_case_only_rename {
         return Err(format!("Target already exists: {new_norm}"));
     }
     if let Some(parent) = new_abs.parent() {
@@ -229,8 +269,29 @@ pub fn rename_item(
         .ignore_set
         .ignore_for(&new_norm, Duration::from_millis(600));
 
-    fs::rename(&old_abs, &new_abs)
-        .map_err(|e| format!("Failed to rename {old_norm} -> {new_norm}: {e}"))?;
+    if is_case_only_rename {
+        let tmp_name = format!(
+            ".__rename_tmp_{}_{}",
+            now_ms(),
+            old_abs
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "item".to_string())
+        );
+        let tmp_abs = old_abs
+            .parent()
+            .unwrap_or(&vault_root)
+            .join(tmp_name);
+        fs::rename(&old_abs, &tmp_abs)
+            .map_err(|e| format!("Failed to rename {old_norm} -> {new_norm}: {e}"))?;
+        if let Err(e) = fs::rename(&tmp_abs, &new_abs) {
+            let _ = fs::rename(&tmp_abs, &old_abs);
+            return Err(format!("Failed to rename {old_norm} -> {new_norm}: {e}"));
+        }
+    } else {
+        fs::rename(&old_abs, &new_abs)
+            .map_err(|e| format!("Failed to rename {old_norm} -> {new_norm}: {e}"))?;
+    }
 
     let mut sync_state = load_sync_state(&vault_root);
     let ts = now_ms();
@@ -283,8 +344,10 @@ pub fn save_attachment(
     app: AppHandle,
     state: State<AppState>,
     file_name: String,
-    bytes: Vec<u8>,
+    bytes: Option<Vec<u8>>,
+    bytes_base64: Option<String>,
 ) -> Result<String, String> {
+    let payload = resolve_payload_bytes(bytes, bytes_base64)?;
     let vault_root = current_vault_root(&state)?;
     let safe_name: String = file_name
         .chars()
@@ -296,10 +359,11 @@ pub fn save_attachment(
             }
         })
         .collect();
-    let base_name = if safe_name.trim_matches('.').is_empty() {
+    let trimmed_name = safe_name.trim_matches('.').trim_end_matches(' ');
+    let base_name = if trimmed_name.is_empty() {
         format!("attachment_{}.bin", now_ms())
     } else {
-        safe_name
+        safe_name.trim_end_matches(['.', ' ']).to_string()
     };
     let mut candidate = format!("attachments/{base_name}");
     if resolve_vault_path(&vault_root, &candidate)?.exists() {
@@ -313,7 +377,7 @@ pub fn save_attachment(
     state
         .ignore_set
         .ignore_for(&candidate, Duration::from_millis(600));
-    fs::write(&abs, &bytes).map_err(|e| format!("Failed to write attachment: {e}"))?;
+    fs::write(&abs, &payload).map_err(|e| format!("Failed to write attachment: {e}"))?;
     rescan_and_store(&app, &state, &vault_root)?;
     Ok(candidate)
 }
@@ -334,8 +398,10 @@ pub fn save_binary_file(
     app: AppHandle,
     state: State<AppState>,
     rel_path: String,
-    bytes: Vec<u8>,
+    bytes: Option<Vec<u8>>,
+    bytes_base64: Option<String>,
 ) -> Result<String, String> {
+    let payload = resolve_payload_bytes(bytes, bytes_base64)?;
     let vault_root = current_vault_root(&state)?;
     let norm = normalize_rel_str(&rel_path);
     let abs = resolve_vault_path(&vault_root, &norm)?;
@@ -343,7 +409,7 @@ pub fn save_binary_file(
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dirs: {e}"))?;
     }
     state.ignore_set.ignore_for(&norm, Duration::from_millis(600));
-    fs::write(&abs, &bytes).map_err(|e| format!("Failed to write binary {norm}: {e}"))?;
+    fs::write(&abs, &payload).map_err(|e| format!("Failed to write binary {norm}: {e}"))?;
     rescan_and_store(&app, &state, &vault_root)?;
     Ok(norm)
 }
@@ -353,15 +419,17 @@ pub fn save_exported_pdf(
     app: AppHandle,
     state: State<AppState>,
     file_name: String,
-    bytes: Vec<u8>,
+    bytes: Option<Vec<u8>>,
+    bytes_base64: Option<String>,
     target_path: Option<String>,
 ) -> Result<String, String> {
+    let payload = resolve_payload_bytes(bytes, bytes_base64)?;
     if let Some(custom) = target_path.filter(|s| !s.trim().is_empty()) {
         let abs = PathBuf::from(&custom);
         if let Some(parent) = abs.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Failed to create export dir: {e}"))?;
         }
-        fs::write(&abs, &bytes).map_err(|e| format!("Failed to write PDF to {custom}: {e}"))?;
+        fs::write(&abs, &payload).map_err(|e| format!("Failed to write PDF to {custom}: {e}"))?;
         return Ok(custom);
     }
 
@@ -376,10 +444,16 @@ pub fn save_exported_pdf(
             }
         })
         .collect();
-    let pdf_name = if safe.to_ascii_lowercase().ends_with(".pdf") {
-        safe
+    let trimmed = safe.trim_matches([' ', '.']);
+    let stem = trimmed
+        .strip_suffix(".pdf")
+        .or_else(|| trimmed.strip_suffix(".PDF"))
+        .unwrap_or(trimmed)
+        .trim_end_matches([' ', '.']);
+    let pdf_name = if stem.is_empty() {
+        format!("LocalNotes_{}.pdf", now_ms())
     } else {
-        format!("{safe}.pdf")
+        format!("{stem}.pdf")
     };
     let rel = format!("exports/{pdf_name}");
     let abs = resolve_vault_path(&vault_root, &rel)?;
@@ -387,7 +461,7 @@ pub fn save_exported_pdf(
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create exports dir: {e}"))?;
     }
     state.ignore_set.ignore_for(&rel, Duration::from_millis(600));
-    fs::write(&abs, &bytes).map_err(|e| format!("Failed to write exported PDF: {e}"))?;
+    fs::write(&abs, &payload).map_err(|e| format!("Failed to write exported PDF: {e}"))?;
     rescan_and_store(&app, &state, &vault_root)?;
     Ok(abs.to_string_lossy().into_owned())
 }
@@ -396,6 +470,10 @@ pub fn save_exported_pdf(
 pub fn get_reading_progress(
     state: State<AppState>,
 ) -> Result<HashMap<String, ReadingProgress>, String> {
+    let _guard = state
+        .reading_progress_lock
+        .lock()
+        .map_err(|_| "Reading progress mutex poisoned".to_string())?;
     let vault_root = current_vault_root(&state)?;
     let path = vault_root.join(".localnotes").join("reading_progress.json");
     match fs::read_to_string(&path) {
@@ -410,9 +488,14 @@ pub fn save_reading_progress(
     rel_path: String,
     progress: ReadingProgress,
 ) -> Result<(), String> {
+    let _guard = state
+        .reading_progress_lock
+        .lock()
+        .map_err(|_| "Reading progress mutex poisoned".to_string())?;
     let vault_root = current_vault_root(&state)?;
     ensure_vault_structure(&vault_root)?;
     let path = vault_root.join(".localnotes").join("reading_progress.json");
+    let tmp_path = vault_root.join(".localnotes").join("reading_progress.json.tmp");
     let mut map: HashMap<String, ReadingProgress> = fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -420,7 +503,8 @@ pub fn save_reading_progress(
     map.insert(normalize_rel_str(&rel_path), progress);
     let json = serde_json::to_string_pretty(&map)
         .map_err(|e| format!("Failed to serialize reading_progress.json: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("Failed to write reading_progress.json: {e}"))
+    fs::write(&tmp_path, json).map_err(|e| format!("Failed to write reading_progress.json: {e}"))?;
+    fs::rename(&tmp_path, &path).map_err(|e| format!("Failed to commit reading_progress.json: {e}"))
 }
 
 #[tauri::command]

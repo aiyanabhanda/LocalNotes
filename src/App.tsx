@@ -198,6 +198,8 @@ export default function App() {
   const isMobile = useIsMobile();
   const resumeSyncTimerRef = useRef<number | null>(null);
   const lastResumeSyncRef = useRef<number>(0);
+  const preMobilePanelsRef = useRef<{ sidebar: boolean; right: boolean } | null>(null);
+  const wasMobileRef = useRef<boolean>(isMobile);
 
   // Автоматически выходим из полноэкранного режима читалки при переключении на редактор/граф
   useEffect(() => {
@@ -206,13 +208,91 @@ export default function App() {
     }
   }, [isReaderTab, readerFullscreen, setReaderFullscreen]);
 
-  // Закрываем шторки по умолчанию при переходе в мобильный режим
+  // Закрываем шторки в мобильном режиме и восстанавливаем при возврате на широкий экран
   useEffect(() => {
-    if (isMobile) {
-      useAppStore.getState().setSidebarOpen(false);
-      useAppStore.getState().setRightPanelOpen(false);
+    const store = useAppStore.getState();
+    if (isMobile && !wasMobileRef.current) {
+      preMobilePanelsRef.current = {
+        sidebar: store.sidebarOpen,
+        right: store.rightPanelOpen,
+      };
+      store.setSidebarOpen(false);
+      store.setRightPanelOpen(false);
+    } else if (!isMobile && wasMobileRef.current) {
+      if (preMobilePanelsRef.current) {
+        store.setSidebarOpen(preMobilePanelsRef.current.sidebar);
+        store.setRightPanelOpen(preMobilePanelsRef.current.right);
+        preMobilePanelsRef.current = null;
+      }
+    } else if (isMobile) {
+      store.setSidebarOpen(false);
+      store.setRightPanelOpen(false);
     }
+    wasMobileRef.current = isMobile;
   }, [isMobile]);
+
+  // Android аппаратная кнопка / жест «Назад»: приоритетное закрытие модалок, шторок, Lightbox и Fullscreen
+  useEffect(() => {
+    const handleBack = (): boolean => {
+      const editorDetail = { handled: false };
+      window.dispatchEvent(
+        new CustomEvent('localnotes:close-editor-overlay', { detail: editorDetail })
+      );
+      if (editorDetail.handled) return true;
+
+      const store = useAppStore.getState();
+      if (store.pairingModalOpen) {
+        store.setPairingModalOpen(false);
+        return true;
+      }
+      if (store.quickSwitcherOpen) {
+        store.setQuickSwitcherOpen(false);
+        return true;
+      }
+
+      const statusDetail = { handled: false };
+      window.dispatchEvent(
+        new CustomEvent('localnotes:close-statusbar-popover', { detail: statusDetail })
+      );
+      if (statusDetail.handled) return true;
+
+      const readerDetail = { handled: false };
+      window.dispatchEvent(
+        new CustomEvent('localnotes:close-reader-overlay', { detail: readerDetail })
+      );
+      if (readerDetail.handled) return true;
+
+      const ui = useUiPolishStore.getState();
+      if (ui.readerFullscreen) {
+        ui.setReaderFullscreen(false);
+        return true;
+      }
+
+      if (window.innerWidth < 768) {
+        if (store.rightPanelOpen) {
+          store.setRightPanelOpen(false);
+          return true;
+        }
+        if (store.sidebarOpen) {
+          store.setSidebarOpen(false);
+          return true;
+        }
+      }
+
+      if (store.viewMode === 'graph') {
+        store.setViewMode('live');
+        return true;
+      }
+
+      return false;
+    };
+
+    const win = window as Window & { __localnotesHandleBack?: () => boolean };
+    win.__localnotesHandleBack = handleBack;
+    return () => {
+      delete win.__localnotesHandleBack;
+    };
+  }, []);
 
   // Mobile Lifecycle: мягкий триггер LAN-синхронизации при возврате из фона (debounce 3 сек)
   useEffect(() => {
@@ -389,9 +469,17 @@ export default function App() {
                   {viewMode === 'graph' ? (
                     <GraphView />
                   ) : activeTab?.kind === 'pdf' ? (
-                    <PdfViewer relPath={activeTab.rel_path} title={activeTab.title} />
+                    <PdfViewer
+                      key={activeTab.rel_path}
+                      relPath={activeTab.rel_path}
+                      title={activeTab.title}
+                    />
                   ) : activeTab?.kind === 'book' ? (
-                    <BookReader relPath={activeTab.rel_path} title={activeTab.title} />
+                    <BookReader
+                      key={activeTab.rel_path}
+                      relPath={activeTab.rel_path}
+                      title={activeTab.title}
+                    />
                   ) : (
                     <MarkdownEditor />
                   )}

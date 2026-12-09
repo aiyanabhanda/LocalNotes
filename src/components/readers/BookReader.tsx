@@ -284,6 +284,21 @@ export function BookReader({ relPath, title }: { relPath: string; title: string 
     return () => window.removeEventListener('keydown', onKey);
   }, [effectiveMode, readerFullscreen, setReaderFullscreen, toggleReaderFullscreen, turnSpreadPage]);
 
+  const tocOpenRef = useRef(tocOpen);
+  tocOpenRef.current = tocOpen;
+
+  useEffect(() => {
+    const onBackClose = (e: Event) => {
+      const ce = e as CustomEvent<{ handled: boolean }>;
+      if (tocOpenRef.current) {
+        setTocOpen(false);
+        ce.detail.handled = true;
+      }
+    };
+    window.addEventListener('localnotes:close-reader-overlay', onBackClose);
+    return () => window.removeEventListener('localnotes:close-reader-overlay', onBackClose);
+  }, []);
+
   useEffect(() => {
     setHudVisible(!readerFullscreen);
   }, [readerFullscreen]);

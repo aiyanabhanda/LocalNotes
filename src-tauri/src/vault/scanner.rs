@@ -6,7 +6,8 @@ use crate::vault::{
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
@@ -19,8 +20,20 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let data = fs::read(path).map_err(|e| format!("Failed to read {path:?}: {e}"))?;
-    Ok(sha256_bytes(&data))
+    let file = File::open(path).map_err(|e| format!("Failed to open {path:?}: {e}"))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Failed to read {path:?}: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub fn is_conflict_name(name: &str) -> bool {
@@ -302,17 +315,29 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultIndex, String> {
             continue;
         }
 
-        let bytes = match fs::read(path) {
-            Ok(b) => b,
-            Err(_) => continue,
-        };
         let meta = match entry.metadata() {
             Ok(m) => m,
             Err(_) => continue,
         };
-        let sha256 = sha256_bytes(&bytes);
         let modified_ms = file_modified_ms(&meta);
         let size = meta.len();
+        let is_md = is_markdown_name(&rel);
+
+        let (sha256, md_text) = if is_md {
+            let bytes = match fs::read(path) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let sha = sha256_bytes(&bytes);
+            let txt = String::from_utf8_lossy(&bytes).into_owned();
+            (sha, Some(txt))
+        } else {
+            let sha = match sha256_file(path) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            (sha, None)
+        };
 
         present_rel_paths.insert(rel.clone());
 
@@ -340,8 +365,7 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultIndex, String> {
             }
         }
 
-        if is_markdown_name(&rel) {
-            let content = String::from_utf8_lossy(&bytes);
+        if let Some(content) = md_text {
             let parsed = parse_markdown_metadata(&content);
             let title = note_title_from_rel(&rel);
             let is_conflict = is_conflict_name(&rel);
@@ -393,11 +417,12 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultIndex, String> {
         save_sync_state(vault_root, &state)?;
     }
 
-    notes.sort_by(|a, b| a.rel_path.to_lowercase().cmp(&b.rel_path.to_lowercase()));
+    notes.sort_by_key(|a| a.rel_path.to_lowercase());
 
     let mut lookup: HashMap<String, String> = HashMap::new();
     for n in &notes {
         let no_ext = note_rel_no_ext(&n.rel_path).to_lowercase();
+        lookup.insert(n.rel_path.to_lowercase(), n.rel_path.clone());
         lookup.insert(no_ext, n.rel_path.clone());
         lookup
             .entry(n.title.to_lowercase())
@@ -406,11 +431,19 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultIndex, String> {
 
     let mut backlinks: HashMap<String, Vec<BacklinkItem>> = HashMap::new();
     for (source_path, source_title, target, line_number, context) in raw_occurrences {
+        let key_raw = target.to_lowercase();
         let key = note_rel_no_ext(&target).to_lowercase();
         let resolved_target = lookup
-            .get(&key)
+            .get(&key_raw)
+            .or_else(|| lookup.get(&key))
             .cloned()
-            .unwrap_or_else(|| format!("{}.md", note_rel_no_ext(&target)));
+            .unwrap_or_else(|| {
+                if is_pdf_name(&target) || is_book_name(&target) {
+                    target.clone()
+                } else {
+                    format!("{}.md", note_rel_no_ext(&target))
+                }
+            });
         if resolved_target == source_path {
             continue;
         }
@@ -489,7 +522,7 @@ pub fn search_vault_notes(vault_root: &Path, index: &VaultIndex, query: &str) ->
                 line_number: None,
             })
             .collect();
-        hits.sort_by(|a, b| b.score.cmp(&a.score));
+        hits.sort_by_key(|a| std::cmp::Reverse(a.score));
         return hits;
     }
 

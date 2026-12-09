@@ -59,13 +59,19 @@ function PinInput({
   }, [autoFocus]);
 
   const setDigit = (index: number, digit: string) => {
-    const chars = value.padEnd(6, ' ').split('');
-    chars[index] = digit || ' ';
+    const chars = Array.from({ length: 6 }, (_, idx) => {
+      const ch = value[idx];
+      return ch && /\d/.test(ch) ? ch : ' ';
+    });
+    chars[index] = digit && /\d/.test(digit) ? digit : ' ';
     onChange(chars.join('').replace(/\s+$/g, ''));
   };
 
   const handleKey = (index: number, e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !value[index] && index > 0) {
+    const cur = value[index] && /\d/.test(value[index]) ? value[index] : '';
+    if (e.key === 'Backspace' && !cur && index > 0) {
+      e.preventDefault();
+      setDigit(index - 1, '');
       refs.current[index - 1]?.focus();
     } else if (e.key === 'ArrowLeft' && index > 0) {
       refs.current[index - 1]?.focus();
@@ -86,13 +92,15 @@ function PinInput({
 
   return (
     <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-      {Array.from({ length: 6 }, (_, i) => (
+      {Array.from({ length: 6 }, (_, i) => {
+        const displayDigit = value[i] && /\d/.test(value[i]) ? value[i] : '';
+        return (
         <input
           key={i}
           ref={(el) => {
             refs.current[i] = el;
           }}
-          value={value[i] ?? ''}
+          value={displayDigit}
           inputMode="numeric"
           maxLength={1}
           aria-label={`Цифра ${i + 1}`}
@@ -106,7 +114,8 @@ function PinInput({
           onFocus={(e) => e.target.select()}
           className="h-[48px] w-10 rounded-[14px] bg-canvas text-center font-mono text-[22px] font-medium text-fg outline-none transition-shadow duration-200 focus:ring-2 focus:ring-accent sm:h-[52px] sm:w-11 sm:text-[24px]"
         />
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -560,7 +569,7 @@ export function PairingModal() {
                                       />
                                       <button
                                         type="button"
-                                        disabled={busy || pinInput.length !== 6}
+                                        disabled={busy || !/^\d{6}$/.test(pinInput)}
                                         onClick={() =>
                                           void handlePair(peer.host, peer.port, peer.cert_fp_short, pinInput)
                                         }
@@ -625,7 +634,7 @@ export function PairingModal() {
                               />
                               <button
                                 type="button"
-                                disabled={busy || !manualHostPort.trim() || manualPin.length !== 6}
+                                disabled={busy || !manualHostPort.trim() || !/^\d{6}$/.test(manualPin)}
                                 onClick={() => void handleManualPair()}
                                 className="inline-flex h-10 items-center gap-2 rounded-full bg-pill px-6 text-[13.5px] font-medium text-pill-fg outline-none transition-[filter,transform,opacity] duration-200 hover:brightness-110 active:scale-95 disabled:opacity-40"
                               >

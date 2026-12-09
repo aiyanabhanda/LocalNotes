@@ -26,8 +26,8 @@ export interface VisualViewportMetrics {
 }
 
 /**
- * Tracks window.visualViewport to detect soft keyboard height on mobile WebViews
- * and position floating accessory bars directly above the keyboard.
+ * Tracks both window.visualViewport AND native Android WindowInsetsCompat IME events
+ * to reliably detect soft keyboard state across Android WebView & browsers.
  */
 export function useVisualViewport(): VisualViewportMetrics {
   const [metrics, setMetrics] = useState<VisualViewportMetrics>({
@@ -36,27 +36,37 @@ export function useVisualViewport(): VisualViewportMetrics {
   });
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.visualViewport) return;
+    if (typeof window === 'undefined') return;
     const vv = window.visualViewport;
+    let nativeImeOpen = false;
 
     const update = () => {
       const layoutHeight = window.innerHeight;
-      const offset = Math.max(0, Math.round(layoutHeight - vv.height - vv.offsetTop));
+      const offset = vv
+        ? Math.max(0, Math.round(layoutHeight - vv.height - vv.offsetTop))
+        : 0;
       setMetrics({
         keyboardOffset: offset,
-        keyboardOpen: offset > 100,
+        keyboardOpen: nativeImeOpen || offset > 100,
       });
     };
 
+    const onAndroidIme = (e: Event) => {
+      nativeImeOpen = Boolean((e as CustomEvent<{ visible?: boolean }>).detail?.visible);
+      update();
+    };
+
     update();
-    vv.addEventListener('resize', update);
-    vv.addEventListener('scroll', update);
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
     window.addEventListener('resize', update);
+    window.addEventListener('localnotes:android-ime', onAndroidIme);
 
     return () => {
-      vv.removeEventListener('resize', update);
-      vv.removeEventListener('scroll', update);
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
       window.removeEventListener('resize', update);
+      window.removeEventListener('localnotes:android-ime', onAndroidIme);
     };
   }, []);
 

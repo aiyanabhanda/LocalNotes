@@ -26,7 +26,7 @@ import {
 import { toast } from 'sonner';
 import { useIsMobile, useVisualViewport } from '../../hooks/useIsMobile';
 import { exportNoteToPdf } from '../../lib/exportPdf';
-import { invalidateAttachmentCache, invoke } from '../../lib/ipc';
+import { invalidateAttachmentCache, saveAttachmentBytes } from '../../lib/ipc';
 import { useAppStore } from '../../store/useAppStore';
 import { useUiPolishStore } from '../../store/useUiPolishStore';
 import { M3_EMPHASIZED_EASE, SPRING_SNAPPY } from '../../styles/motion';
@@ -87,7 +87,6 @@ export function MarkdownEditor() {
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const fadeWrapRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartment = useRef(new Compartment());
   const previewCompartment = useRef(new Compartment());
@@ -119,7 +118,14 @@ export function MarkdownEditor() {
   updateTabContentRef.current = updateTabContent;
   saveNoteRef.current = saveNote;
 
-  // Подписки на события виджетов изображений (Обрезать / Увеличить)
+  const cropRequestRef = useRef<CropRequest | null>(null);
+  const lightboxImageRef = useRef<LightboxImage | null>(null);
+  const recordingVoiceRef = useRef(false);
+  cropRequestRef.current = cropRequest;
+  lightboxImageRef.current = lightboxImage;
+  recordingVoiceRef.current = recordingVoice;
+
+  // Подписки на события виджетов изображений (Обрезать / Увеличить) и Android Back
   useEffect(() => {
     const onCrop = (e: Event) => {
       const detail = (e as CustomEvent<CropRequest>).detail;
@@ -129,11 +135,26 @@ export function MarkdownEditor() {
       const detail = (e as CustomEvent<LightboxImage>).detail;
       if (detail) setLightboxImage(detail);
     };
+    const onBackClose = (e: Event) => {
+      const ce = e as CustomEvent<{ handled: boolean }>;
+      if (lightboxImageRef.current) {
+        setLightboxImage(null);
+        ce.detail.handled = true;
+      } else if (cropRequestRef.current) {
+        setCropRequest(null);
+        ce.detail.handled = true;
+      } else if (recordingVoiceRef.current) {
+        setRecordingVoice(false);
+        ce.detail.handled = true;
+      }
+    };
     window.addEventListener('localnotes:crop-image', onCrop);
     window.addEventListener('localnotes:lightbox-image', onLightbox);
+    window.addEventListener('localnotes:close-editor-overlay', onBackClose);
     return () => {
       window.removeEventListener('localnotes:crop-image', onCrop);
       window.removeEventListener('localnotes:lightbox-image', onLightbox);
+      window.removeEventListener('localnotes:close-editor-overlay', onBackClose);
     };
   }, []);
 
@@ -165,10 +186,7 @@ export function MarkdownEditor() {
           (isAudio ? 'webm' : file.type === 'image/jpeg' ? 'jpg' : 'png');
         const prefix = isAudio ? 'voice' : 'img';
         const fileName = `${prefix}_${formatTimestampTag()}.${ext}`;
-        const savedRel = await invoke<string>('save_attachment', {
-          fileName,
-          bytes: Array.from(bytes),
-        });
+        const savedRel = await saveAttachmentBytes(fileName, bytes);
         invalidateAttachmentCache(savedRel);
         if (isAudio) {
           insertBlockAtCursor(`![[${savedRel}]]`);
@@ -187,16 +205,26 @@ export function MarkdownEditor() {
 
   const handleApplyCrop = useCallback(async (req: CropRequest, pngBytes: Uint8Array) => {
     const fileName = `img_crop_${formatTimestampTag()}.png`;
-    const savedRel = await invoke<string>('save_attachment', {
-      fileName,
-      bytes: Array.from(pngBytes),
-    });
+    const savedRel = await saveAttachmentBytes(fileName, pngBytes);
     invalidateAttachmentCache(savedRel);
     const view = viewRef.current;
     if (view) {
-      const docLen = view.state.doc.length;
-      const safeFrom = Math.max(0, Math.min(docLen, req.from));
-      const safeTo = Math.max(safeFrom, Math.min(docLen, req.to));
+      const docText = view.state.doc.toString();
+      const docLen = docText.length;
+      let safeFrom = Math.max(0, Math.min(docLen, req.from));
+      let safeTo = Math.max(safeFrom, Math.min(docLen, req.to));
+      const slice = docText.slice(safeFrom, safeTo);
+      if (!slice.includes(req.relPath)) {
+        const idx = docText.indexOf(req.relPath);
+        if (idx >= 0) {
+          const line = view.state.doc.lineAt(idx);
+          const bang = line.text.indexOf('!');
+          if (bang >= 0) {
+            safeFrom = line.from + bang;
+            safeTo = line.to;
+          }
+        }
+      }
       const widthSuffix = req.width ? `|${req.width}` : '|480';
       const replacement = `![[${savedRel}${widthSuffix}]]`;
       view.dispatch({
@@ -211,10 +239,7 @@ export function MarkdownEditor() {
     async (bytes: Uint8Array, ext: string) => {
       try {
         const fileName = `voice_${formatTimestampTag()}.${ext}`;
-        const savedRel = await invoke<string>('save_attachment', {
-          fileName,
-          bytes: Array.from(bytes),
-        });
+        const savedRel = await saveAttachmentBytes(fileName, bytes);
         invalidateAttachmentCache(savedRel);
         insertBlockAtCursor(`![[${savedRel}]]`);
         setRecordingVoice(false);
@@ -232,6 +257,9 @@ export function MarkdownEditor() {
     playPop();
     try {
       const savedPath = await exportNoteToPdf(activeTab.title, activeTab.content);
+      if (!savedPath) {
+        return;
+      }
       playSuccess();
       toast.success('Заметка экспортирована в PDF', {
         description: savedPath,
@@ -279,7 +307,8 @@ export function MarkdownEditor() {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
       if (activePathRef.current) {
-        void saveNoteRef.current(activePathRef.current);
+        const latestText = viewRef.current?.state.doc.toString();
+        void saveNoteRef.current(activePathRef.current, latestText);
       }
     }
   };
@@ -627,22 +656,11 @@ export function MarkdownEditor() {
         dragOverMedia ? 'ring-2 ring-inset ring-accent' : ''
       }`}
     >
-      {/* Скрытые инпуты для добавления фото и аудио */}
+      {/* Скрытый инпут для добавления фото */}
       <input
         ref={imageInputRef}
         type="file"
         accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void attachMediaFile(f);
-          e.target.value = '';
-        }}
-      />
-      <input
-        ref={audioInputRef}
-        type="file"
-        accept="audio/*,.webm,.ogg,.mp3,.m4a,.wav"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -851,7 +869,7 @@ export function MarkdownEditor() {
 
       {/* Мобильная панель быстрого форматирования в стиле Gemini (над клавиатурой) */}
       <AnimatePresence>
-        {isMobile && (editorFocused || keyboardOpen) && (
+        {isMobile && !recordingVoice && (editorFocused || keyboardOpen) && (
           <motion.div
             key="mobile-accessory-bar"
             initial={{ opacity: 0, y: 16, scale: 0.96 }}
@@ -862,7 +880,7 @@ export function MarkdownEditor() {
             aria-label="Панель быстрого форматирования"
             style={{
               bottom: keyboardOpen
-                ? `${keyboardOffset + 8}px`
+                ? `${Math.max(8, keyboardOffset + 8)}px`
                 : 'calc(env(safe-area-inset-bottom) + 50px)',
             }}
             className="fixed inset-x-2 z-40 flex items-center gap-1 rounded-full border border-line bg-elevated/95 p-1 shadow-float backdrop-blur-md"
@@ -873,6 +891,7 @@ export function MarkdownEditor() {
                 title="Фото"
                 aria-label="Фото"
                 onMouseDown={(e) => e.preventDefault()}
+                onPointerDown={(e) => e.preventDefault()}
                 onClick={() => imageInputRef.current?.click()}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-accent active:scale-90"
               >
@@ -883,7 +902,11 @@ export function MarkdownEditor() {
                 title="Голосовое"
                 aria-label="Голосовое"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setRecordingVoice(true)}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  viewRef.current?.contentDOM.blur();
+                  setRecordingVoice(true);
+                }}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-rose-400 active:scale-90"
               >
                 <Mic className="h-4 w-4" />
@@ -904,6 +927,7 @@ export function MarkdownEditor() {
                   title={btn.title}
                   aria-label={btn.title}
                   onMouseDown={(e) => e.preventDefault()}
+                  onPointerDown={(e) => e.preventDefault()}
                   onClick={() =>
                     applyAccessoryAction(
                       btn.id as

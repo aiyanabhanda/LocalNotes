@@ -46,8 +46,10 @@ export function TabBar() {
   const toggleZenMode = useUiPolishStore((s) => s.toggleZenMode);
   const isMobile = useIsMobile();
 
+  const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
+  const isReaderTab = activeTab?.kind === 'pdf' || activeTab?.kind === 'book';
+
   if (isMobile) {
-    const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
     const centerTitle =
       viewMode === 'graph' ? 'Граф связей' : activeTab?.title ?? 'LocalNotes';
 
@@ -105,25 +107,27 @@ export function TabBar() {
               <Network className="h-5 w-5" />
             </button>
 
-            <button
-              type="button"
-              aria-label={rightPanelOpen ? 'Скрыть связи и теги' : 'Связи и теги'}
-              onClick={() => {
-                playTick();
-                toggleRightPanel();
-              }}
-              className={`flex h-11 w-11 items-center justify-center rounded-full outline-none transition-colors active:scale-90 ${
-                rightPanelOpen
-                  ? 'bg-pill text-pill-fg'
-                  : 'text-fg-2 hover:bg-surface hover:text-fg'
-              }`}
-            >
-              {rightPanelOpen ? (
-                <PanelRightClose className="h-5 w-5" />
-              ) : (
-                <PanelRightOpen className="h-5 w-5" />
-              )}
-            </button>
+            {!isReaderTab && (
+              <button
+                type="button"
+                aria-label={rightPanelOpen ? 'Скрыть связи и теги' : 'Связи и теги'}
+                onClick={() => {
+                  playTick();
+                  toggleRightPanel();
+                }}
+                className={`flex h-11 w-11 items-center justify-center rounded-full outline-none transition-colors active:scale-90 ${
+                  rightPanelOpen
+                    ? 'bg-pill text-pill-fg'
+                    : 'text-fg-2 hover:bg-surface hover:text-fg'
+                }`}
+              >
+                {rightPanelOpen ? (
+                  <PanelRightClose className="h-5 w-5" />
+                ) : (
+                  <PanelRightOpen className="h-5 w-5" />
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -232,7 +236,7 @@ export function TabBar() {
         </IconButton>
 
         <div className="flex items-center rounded-full bg-surface p-1">
-          {MODES.map((mode) => {
+          {MODES.filter((mode) => !isReaderTab || mode.id === 'graph').map((mode) => {
             const active = viewMode === mode.id;
             return (
               <button
@@ -242,7 +246,9 @@ export function TabBar() {
                 aria-label={mode.label}
                 onClick={() => {
                   playTick();
-                  setViewMode(mode.id);
+                  setViewMode(
+                    isReaderTab && mode.id === 'graph' && viewMode === 'graph' ? 'live' : mode.id
+                  );
                 }}
                 className={`relative flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent/60 ${
                   active ? 'text-pill-fg' : 'text-fg-2 hover:text-fg'
@@ -264,17 +270,19 @@ export function TabBar() {
           })}
         </div>
 
-        {/* Режим фокусировки «Дзен / Печатная машинка» */}
-        <IconButton
-          label={zenMode ? 'Выйти из режима Дзен' : 'Режим фокусировки (Дзен)'}
-          active={zenMode}
-          onClick={() => {
-            playTick();
-            toggleZenMode();
-          }}
-        >
-          <Focus className="h-[18px] w-[18px]" />
-        </IconButton>
+        {/* Режим фокусировки «Дзен / Печатная машинка» — только для Markdown */}
+        {!isReaderTab && (
+          <IconButton
+            label={zenMode ? 'Выйти из режима Дзен' : 'Режим фокусировки (Дзен)'}
+            active={zenMode}
+            onClick={() => {
+              playTick();
+              toggleZenMode();
+            }}
+          >
+            <Focus className="h-[18px] w-[18px]" />
+          </IconButton>
+        )}
 
         <IconButton
           label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
@@ -298,20 +306,22 @@ export function TabBar() {
           </AnimatePresence>
         </IconButton>
 
-        <IconButton
-          label={rightPanelOpen ? 'Скрыть панель связей' : 'Показать панель связей'}
-          active={rightPanelOpen}
-          onClick={() => {
-            playTick();
-            toggleRightPanel();
-          }}
-        >
-          {rightPanelOpen ? (
-            <PanelRightClose className="h-[18px] w-[18px]" />
-          ) : (
-            <PanelRightOpen className="h-[18px] w-[18px]" />
-          )}
-        </IconButton>
+        {!isReaderTab && (
+          <IconButton
+            label={rightPanelOpen ? 'Скрыть панель связей' : 'Показать панель связей'}
+            active={rightPanelOpen}
+            onClick={() => {
+              playTick();
+              toggleRightPanel();
+            }}
+          >
+            {rightPanelOpen ? (
+              <PanelRightClose className="h-[18px] w-[18px]" />
+            ) : (
+              <PanelRightOpen className="h-[18px] w-[18px]" />
+            )}
+          </IconButton>
+        )}
       </div>
     </header>
   );

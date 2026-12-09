@@ -506,6 +506,15 @@ button {
   pointer-events: auto;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .cm-media-image-toolbar {
+    opacity: 1;
+    pointer-events: auto;
+    max-width: calc(100% - 12px);
+    overflow-x: auto;
+  }
+}
+
 @media (max-width: 767px) {
   .cm-editor .cm-content {
     padding-left: 16px !important;

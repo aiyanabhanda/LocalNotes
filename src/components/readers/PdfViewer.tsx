@@ -122,6 +122,7 @@ export function PdfViewer({ relPath, title }: { relPath: string; title: string }
   useEffect(() => {
     let cancelled = false;
     let loadedDoc: pdfjsLib.PDFDocumentProxy | null = null;
+    let activeTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     setLoading(true);
     setError(null);
     setPdfDoc(null);
@@ -135,10 +136,10 @@ export function PdfViewer({ relPath, title }: { relPath: string; title: string }
         if (cancelled) return;
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        const loadingTask = pdfjsLib.getDocument({ data: copy });
-        loadedDoc = await loadingTask.promise;
+        activeTask = pdfjsLib.getDocument({ data: copy });
+        loadedDoc = await activeTask.promise;
         if (cancelled) {
-          void loadingTask.destroy();
+          void activeTask.destroy();
           return;
         }
         setPdfDoc(loadedDoc);
@@ -159,6 +160,9 @@ export function PdfViewer({ relPath, title }: { relPath: string; title: string }
 
     return () => {
       cancelled = true;
+      if (activeTask) {
+        void activeTask.destroy();
+      }
       if (loadedDoc) {
         void (loadedDoc as unknown as { destroy?: () => Promise<void> }).destroy?.();
       }

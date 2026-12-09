@@ -273,7 +273,15 @@ export function Sidebar() {
             </div>
 
             {!isRenaming && (
-              <div className="relative z-10 hidden shrink-0 items-center gap-0.5 group-hover:flex">
+              <div
+                className={`relative z-10 shrink-0 items-center gap-0.5 ${
+                  isMobile
+                    ? 'flex'
+                    : isActive
+                    ? 'hidden group-hover:flex [@media(hover:none)]:flex'
+                    : 'hidden group-hover:flex'
+                }`}
+              >
                 {node.is_dir && (
                   <button
                     type="button"

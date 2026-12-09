@@ -71,6 +71,7 @@ export function VoiceRecorderPill({
   const chunksRef = useRef<Blob[]>([]);
   const mimeExtRef = useRef<string>('webm');
   const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
   const pausedRef = useRef(false);
   const secondsRef = useRef(0);
 
@@ -78,10 +79,25 @@ export function VoiceRecorderPill({
   secondsRef.current = seconds;
 
   const stopResources = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.ondataavailable = null;
+        rec.onstop = null;
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    mediaRecorderRef.current = null;
     try {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     } catch {
@@ -100,7 +116,6 @@ export function VoiceRecorderPill({
   useEffect(() => {
     if (!open) {
       stopResources();
-      mediaRecorderRef.current = null;
       chunksRef.current = [];
       setPaused(false);
       setSeconds(0);
@@ -115,11 +130,14 @@ export function VoiceRecorderPill({
     setSeconds(0);
     setSimulatedMic(false);
 
-    const timer = window.setInterval(() => {
-      if (!pausedRef.current) {
-        setSeconds((s) => s + 1);
-      }
-    }, 1000);
+    const beginTimer = () => {
+      if (timerRef.current !== null) window.clearInterval(timerRef.current);
+      timerRef.current = window.setInterval(() => {
+        if (!pausedRef.current) {
+          setSeconds((s) => s + 1);
+        }
+      }, 1000);
+    };
 
     const startVizLoop = (hasAnalyser: boolean) => {
       const data = new Uint8Array(32);
@@ -162,6 +180,9 @@ export function VoiceRecorderPill({
 
         try {
           const ctx = new AudioContext();
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 64;
@@ -192,11 +213,13 @@ export function VoiceRecorderPill({
         };
         recorder.start(200);
         mediaRecorderRef.current = recorder;
+        beginTimer();
         startVizLoop(Boolean(analyserRef.current));
       } catch {
         if (!cancelled) {
           setSimulatedMic(true);
           mimeExtRef.current = 'wav';
+          beginTimer();
           startVizLoop(false);
         }
       }
@@ -204,7 +227,6 @@ export function VoiceRecorderPill({
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
       stopResources();
     };
   }, [open]);
@@ -235,14 +257,6 @@ export function VoiceRecorderPill({
 
   const handleCancel = () => {
     playTick();
-    const rec = mediaRecorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      try {
-        rec.stop();
-      } catch {
-        // ignore
-      }
-    }
     stopResources();
     onCancel();
   };
@@ -254,18 +268,26 @@ export function VoiceRecorderPill({
     try {
       const rec = mediaRecorderRef.current;
       if (rec && rec.state !== 'inactive') {
-        const bytes = await new Promise<Uint8Array>((resolve) => {
+        const result = await new Promise<{ bytes: Uint8Array; ext: string }>((resolve) => {
           rec.onstop = async () => {
             const blob = new Blob(chunksRef.current, {
               type: rec.mimeType || 'audio/webm',
             });
             const arr = new Uint8Array(await blob.arrayBuffer());
-            resolve(arr.length > 0 ? arr : buildFallbackWavBytes(Math.max(2, secondsRef.current)));
+            if (arr.length > 0) {
+              resolve({ bytes: arr, ext: mimeExtRef.current });
+            } else {
+              resolve({
+                bytes: buildFallbackWavBytes(Math.max(2, secondsRef.current)),
+                ext: 'wav',
+              });
+            }
           };
           rec.stop();
         });
+        mediaRecorderRef.current = null;
         stopResources();
-        await onSave(bytes, bytes.length > 0 ? mimeExtRef.current : 'wav');
+        await onSave(result.bytes, result.ext);
       } else {
         stopResources();
         const bytes = buildFallbackWavBytes(Math.max(2, secondsRef.current || 2));
@@ -288,24 +310,25 @@ export function VoiceRecorderPill({
           transition={SPRING_SNAPPY}
           role="region"
           aria-label="Запись голосового сообщения"
-          className="fixed bottom-[54px] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-line bg-elevated/95 px-3.5 py-2 shadow-modal backdrop-blur-md"
+          style={{ bottom: 'max(calc(env(safe-area-inset-bottom) + 14px), 54px)' }}
+          className="fixed left-1/2 z-50 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-elevated/95 px-3 py-2 shadow-modal backdrop-blur-md sm:gap-2.5 sm:px-3.5"
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-500/20 text-rose-400">
             <Mic className="h-4 w-4" />
           </span>
 
           {/* Живой визуализатор уровня звука */}
-          <div className="flex h-7 items-center gap-[3px] px-1">
+          <div className="flex h-7 items-center gap-[3px] px-0.5 sm:px-1">
             {bars.map((h, i) => (
               <span
                 key={i}
                 style={{ height: `${Math.round(h * 24)}px` }}
-                className="w-[3px] rounded-full bg-[var(--accent-blue)] transition-[height] duration-75"
+                className="w-[2.5px] rounded-full bg-[var(--accent-blue)] transition-[height] duration-75 sm:w-[3px]"
               />
             ))}
           </div>
 
-          <span className="min-w-[44px] font-mono text-[12.5px] font-medium text-fg">
+          <span className="min-w-[40px] font-mono text-[12px] font-medium text-fg sm:min-w-[44px] sm:text-[12.5px]">
             {formatDuration(seconds)}
           </span>
 
@@ -320,7 +343,7 @@ export function VoiceRecorderPill({
             aria-label={paused ? 'Продолжить запись' : 'Пауза'}
             title={paused ? 'Продолжить' : 'Пауза'}
             onClick={handleTogglePause}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-fg-2 transition hover:bg-active hover:text-fg active:scale-90"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-fg-2 transition hover:bg-active hover:text-fg active:scale-90"
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </button>
@@ -330,7 +353,7 @@ export function VoiceRecorderPill({
             aria-label="Отменить запись"
             title="Отмена"
             onClick={handleCancel}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-fg-2 transition hover:bg-rose-500/20 hover:text-rose-400 active:scale-90"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-fg-2 transition hover:bg-rose-500/20 hover:text-rose-400 active:scale-90"
           >
             <X className="h-4 w-4" />
           </button>
@@ -341,10 +364,10 @@ export function VoiceRecorderPill({
             aria-label="Сохранить голосовое"
             title="Сохранить голосовое"
             onClick={() => void handleSave()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-pill px-3.5 text-[12.5px] font-medium text-pill-fg transition hover:brightness-110 active:scale-95 disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-pill px-3 text-[12px] font-medium text-pill-fg transition hover:brightness-110 active:scale-95 disabled:opacity-50 sm:gap-1.5 sm:px-3.5 sm:text-[12.5px]"
           >
             <Check className="h-3.5 w-3.5" />
-            <span>Сохранить</span>
+            <span className="hidden xs:inline sm:inline">Сохранить</span>
           </button>
         </motion.div>
       )}
