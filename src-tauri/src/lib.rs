@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod config;
 pub mod sync;
+pub mod updater;
 pub mod vault;
 
 use crate::config::{
@@ -39,6 +40,7 @@ pub struct AppState {
     pub discovered_peers: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
     pub listen_port: Arc<Mutex<u16>>,
     pub discovery_handle: Arc<Mutex<Option<DiscoveryHandle>>>,
+    pub downloaded_update: Mutex<Option<crate::updater::DownloadedUpdate>>,
 }
 
 impl AppState {
@@ -60,6 +62,7 @@ impl AppState {
             discovered_peers: Arc::new(Mutex::new(HashMap::new())),
             listen_port: Arc::new(Mutex::new(0)),
             discovery_handle: Arc::new(Mutex::new(None)),
+            downloaded_update: Mutex::new(None),
         }
     }
 }
@@ -322,6 +325,11 @@ pub fn run() {
             commands::pair_with_peer,
             commands::pair_manual_peer,
             commands::sync_now,
+            commands::get_app_version,
+            commands::check_for_app_update,
+            commands::parse_github_release_json,
+            commands::download_app_update,
+            commands::install_downloaded_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

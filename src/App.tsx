@@ -5,6 +5,7 @@ import { Toaster, toast } from 'sonner';
 import { useIsMobile } from './hooks/useIsMobile';
 import { listen, pickDirectory } from './lib/ipc';
 import { toggleThemeSmooth } from './lib/theme';
+import { subscribeUpdateProgress } from './lib/updater';
 import { playPop } from './utils/sound';
 import { Sidebar } from './components/layout/Sidebar';
 import { TabBar } from './components/layout/TabBar';
@@ -16,8 +17,10 @@ import { PdfViewer } from './components/readers/PdfViewer';
 import { BookReader } from './components/readers/BookReader';
 import { QuickSwitcher } from './components/modals/QuickSwitcher';
 import { PairingModal } from './components/modals/PairingModal';
+import { UpdateModal } from './components/modals/UpdateModal';
 import { SparkleIcon } from './components/ui/SparkleIcon';
 import { Tooltip } from './components/ui/Controls';
+import { UpdateBanner } from './components/ui/UpdateBanner';
 import { useAppStore } from './store/useAppStore';
 import { useUiPolishStore } from './store/useUiPolishStore';
 import { FADE_UP, FADE_UP_STAGGER, M3_EMPHASIZED_EASE } from './styles/motion';
@@ -47,21 +50,26 @@ function OnboardingScreen({
         style={{ background: 'var(--accent-glow)' }}
       />
 
-      {/* Кнопка смены темы в аккуратной капсуле */}
+      {/* Плашка обновления + кнопка смены темы без наложения на любых экранах */}
       <div
-        className="absolute right-4 z-10 sm:right-6"
-        style={{ top: 'max(env(safe-area-inset-top), 16px)' }}
+        className="pointer-events-none absolute inset-x-0 z-20 flex items-start justify-end gap-2 px-3 sm:px-6"
+        style={{ top: 'max(env(safe-area-inset-top), 12px)' }}
       >
-        <Tooltip label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'} side="left">
-          <button
-            type="button"
-            aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
-            onClick={(e) => toggleThemeSmooth(e)}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-surface text-fg-2 shadow-float outline-none transition-[background-color,color,transform] duration-200 hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90 sm:h-10 sm:w-10"
-          >
-            {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-          </button>
-        </Tooltip>
+        <div className="pointer-events-auto min-w-0 flex-1">
+          <UpdateBanner floating />
+        </div>
+        <div className="pointer-events-auto shrink-0 pt-1">
+          <Tooltip label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'} side="left">
+            <button
+              type="button"
+              aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              onClick={(e) => toggleThemeSmooth(e)}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-surface text-fg-2 shadow-float outline-none transition-[background-color,color,transform] duration-200 hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90 sm:h-10 sm:w-10"
+            >
+              {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            </button>
+          </Tooltip>
+        </div>
       </div>
 
       <motion.div
@@ -241,6 +249,10 @@ export default function App() {
       if (editorDetail.handled) return true;
 
       const store = useAppStore.getState();
+      if (store.updateModalOpen) {
+        store.setUpdateModalOpen(false);
+        return true;
+      }
       if (store.pairingModalOpen) {
         store.setPairingModalOpen(false);
         return true;
@@ -312,6 +324,7 @@ export default function App() {
         const latest = useAppStore.getState();
         if (!latest.vaultPath || latest.syncStatus.state === 'syncing') return;
         lastResumeSyncRef.current = Date.now();
+        void latest.checkForUpdates(false);
         void latest.refreshNetworkState().then(() => {
           if (useAppStore.getState().pairedPeers.length > 0) {
             void useAppStore.getState().triggerSyncNow();
@@ -341,6 +354,10 @@ export default function App() {
   useEffect(() => {
     void initApp();
 
+    const initialUpdateTimer = window.setTimeout(() => {
+      void useAppStore.getState().checkForUpdates(false);
+    }, 2200);
+
     let disposed = false;
     const unsubs: Array<() => void> = [];
     void (async () => {
@@ -363,6 +380,9 @@ export default function App() {
         listen<PairedPeer>('pairing-completed', () => {
           void useAppStore.getState().refreshNetworkState();
         }),
+        subscribeUpdateProgress((progress) => {
+          useAppStore.getState().setUpdateProgress(progress);
+        }),
       ]);
       if (disposed) {
         list.forEach((u) => u());
@@ -372,6 +392,7 @@ export default function App() {
     })();
 
     return () => {
+      window.clearTimeout(initialUpdateTimer);
       disposed = true;
       for (const unsub of unsubs) unsub();
     };
@@ -464,6 +485,7 @@ export default function App() {
             <div className="flex min-h-0 flex-1 overflow-hidden">
               {!hideChrome && <Sidebar />}
               <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+                {!hideChrome && <UpdateBanner />}
                 {!hideChrome && <TabBar />}
                 <div className="min-h-0 flex-1 overflow-hidden">
                   {viewMode === 'graph' ? (
@@ -495,6 +517,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      <UpdateModal />
       <Toaster
         position="bottom-right"
         offset={44}

@@ -313,6 +313,12 @@ export function MarkdownEditor() {
     }
   };
 
+  useEffect(() => {
+    const onFlush = () => flushPendingSave();
+    window.addEventListener('localnotes:flush-active-save', onFlush);
+    return () => window.removeEventListener('localnotes:flush-active-save', onFlush);
+  }, []);
+
   // Сохраняем отложенные правки при смене активной вкладки
   const prevPathRef = useRef<string | null>(activeTabPath);
   useEffect(() => {

@@ -13,6 +13,7 @@ import type {
   ReadingProgress,
   SearchHit,
   SyncResult,
+  UpdateInfo,
   VaultIndex,
 } from '../types';
 
@@ -1328,6 +1329,147 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         conflicts: [],
       }));
       return results;
+    }
+
+    case 'get_app_version':
+      return '2.0.2';
+
+    case 'check_for_app_update': {
+      const params =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const mockVer = params?.get('mockUpdate')?.trim();
+      const platform =
+        typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
+          ? 'android'
+          : 'windows';
+      const currentVersion = '2.0.2';
+
+      if (mockVer) {
+        const cleanVer = mockVer.replace(/^v/i, '');
+        const assetName =
+          platform === 'android'
+            ? 'LocalNotes-Android-arm64.apk'
+            : 'LocalNotes-Windows-Setup.exe';
+        const info: UpdateInfo = {
+          update_available: true,
+          current_version: currentVersion,
+          latest_version: cleanVer,
+          release_title: `LocalNotes v${cleanVer} — Быстрые обновления`,
+          release_notes: [
+            '- Добавлена автоматическая проверка релизов GitHub в фоновом режиме',
+            '- Реализована загрузка и установка обновлений прямо из приложения для Windows и Android',
+            '- Улучшена стабильность Wi-Fi синхронизации прогресса чтения',
+          ].join('\n'),
+          published_at: new Date().toISOString(),
+          html_url: `https://github.com/aiyanabhanda/LocalNotes/releases/tag/v${cleanVer}`,
+          platform,
+          asset_name: assetName,
+          download_url: `https://github.com/aiyanabhanda/LocalNotes/releases/download/v${cleanVer}/${assetName}`,
+          asset_size: platform === 'android' ? 24_424_133 : 8_937_206,
+        };
+        return info;
+      }
+
+      const resp = await fetch(
+        'https://api.github.com/repos/aiyanabhanda/LocalNotes/releases/latest',
+        { headers: { Accept: 'application/vnd.github+json' } }
+      );
+      if (!resp.ok) {
+        throw new Error(`GitHub API вернул статус ${resp.status}`);
+      }
+      const rel = (await resp.json()) as {
+        tag_name: string;
+        name?: string;
+        body?: string;
+        html_url?: string;
+        published_at?: string;
+        assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
+      };
+      const cleanLatest = String(rel.tag_name ?? currentVersion).replace(/^v/i, '');
+      const assets = rel.assets ?? [];
+      const asset =
+        platform === 'android'
+          ? assets.find((a) => a.name.toLowerCase().endsWith('.apk'))
+          : assets.find((a) => a.name.toLowerCase().endsWith('.exe'));
+
+      const compareSemver = (a: string, b: string) => {
+        const pa = a.split('-')[0].split('.').map((n) => Number(n) || 0);
+        const pb = b.split('-')[0].split('.').map((n) => Number(n) || 0);
+        for (let i = 0; i < 3; i += 1) {
+          if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+        }
+        return 0;
+      };
+
+      const info: UpdateInfo = {
+        update_available: compareSemver(cleanLatest, currentVersion) > 0,
+        current_version: currentVersion,
+        latest_version: cleanLatest,
+        release_title: rel.name || rel.tag_name,
+        release_notes: rel.body || '',
+        published_at: rel.published_at || '',
+        html_url: rel.html_url || 'https://github.com/aiyanabhanda/LocalNotes/releases',
+        platform,
+        asset_name: asset?.name ?? '',
+        download_url: asset?.browser_download_url ?? '',
+        asset_size: asset?.size ?? 0,
+      };
+      return info;
+    }
+
+    case 'parse_github_release_json': {
+      const rel = JSON.parse(String(args.json ?? '{}')) as {
+        tag_name?: string;
+        name?: string;
+        body?: string;
+        html_url?: string;
+        published_at?: string;
+        assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
+      };
+      const currentVersion = '2.0.2';
+      const cleanLatest = String(rel.tag_name ?? currentVersion).replace(/^v/i, '');
+      const asset = (rel.assets ?? []).find((a) => a.name.toLowerCase().endsWith('.apk'));
+      return {
+        update_available: cleanLatest !== currentVersion,
+        current_version: currentVersion,
+        latest_version: cleanLatest,
+        release_title: rel.name || rel.tag_name || '',
+        release_notes: rel.body || '',
+        published_at: rel.published_at || '',
+        html_url: rel.html_url || 'https://github.com/aiyanabhanda/LocalNotes/releases',
+        platform: 'android',
+        asset_name: asset?.name ?? '',
+        download_url: asset?.browser_download_url ?? '',
+        asset_size: asset?.size ?? 0,
+      } satisfies UpdateInfo;
+    }
+
+    case 'download_app_update': {
+      const total = Number(args.expectedSize ?? 8_937_206) || 8_937_206;
+      const filePath = `/mock-cache/updates/${String(args.assetName ?? 'LocalNotes-Setup.exe')}`;
+      for (let pct = 15; pct <= 90; pct += 25) {
+        emit('app-update-progress', {
+          downloaded: Math.round((total * pct) / 100),
+          total,
+          percent: pct,
+          stage: 'downloading',
+          file_path: null,
+        });
+        await wait(120);
+      }
+      emit('app-update-progress', {
+        downloaded: total,
+        total,
+        percent: 100,
+        stage: 'ready',
+        file_path: filePath,
+      });
+      return filePath;
+    }
+
+    case 'install_downloaded_update': {
+      await wait(150);
+      return null;
     }
 
     default:

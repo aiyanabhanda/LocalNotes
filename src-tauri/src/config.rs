@@ -109,7 +109,7 @@ pub fn generate_device_identity(device_name_override: Option<String>) -> Result<
             None => {
                 #[cfg(target_os = "android")]
                 {
-                    format!("Android-{}", &device_id[..4].to_uppercase())
+                    format!("Android-{}", device_id[..4].to_uppercase())
                 }
                 #[cfg(not(target_os = "android"))]
                 {

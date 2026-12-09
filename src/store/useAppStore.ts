@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import { invalidateAttachmentCache, invoke } from '../lib/ipc';
+import { toast } from 'sonner';
+import { invalidateAttachmentCache, invoke, isAndroid, isNative } from '../lib/ipc';
+import {
+  checkForAppUpdate,
+  downloadAndInstallAppUpdate,
+  getInstalledAppVersion,
+  markUpdateCheckedNow,
+  shouldRunAutoUpdateCheck,
+} from '../lib/updater';
 import { getDocumentKind, isBookPath, isPdfPath, stripDocumentExtension } from '../lib/paths';
 import type {
   BacklinkItem,
@@ -14,6 +22,8 @@ import type {
   SyncResult,
   SyncStatus,
   ThemeMode,
+  UpdateDownloadProgress,
+  UpdateInfo,
   VaultIndex,
 } from '../types';
 
@@ -126,6 +136,20 @@ export interface AppStoreState {
   setPinSession: (session: PinSession | null) => void;
   setSyncStatus: (status: SyncStatus) => void;
   triggerSyncNow: () => Promise<void>;
+
+  // Self-updater (GitHub Releases)
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  updateChecking: boolean;
+  updateBannerDismissedVersion: string | null;
+  updateModalOpen: boolean;
+  updateProgress: UpdateDownloadProgress;
+  updateError: string | null;
+  setUpdateModalOpen: (open: boolean) => void;
+  dismissUpdateBanner: () => void;
+  setUpdateProgress: (progress: UpdateDownloadProgress) => void;
+  checkForUpdates: (manual?: boolean) => Promise<void>;
+  startAppUpdate: () => Promise<void>;
 }
 
 const initialTheme = loadSavedTheme();
@@ -159,11 +183,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     state: 'idle',
     message: 'Офлайн / готов к синхронизации',
   },
+  appVersion: '2.0.2',
+  updateInfo: null,
+  updateChecking: false,
+  updateBannerDismissedVersion: null,
+  updateModalOpen: false,
+  updateProgress: {
+    downloaded: 0,
+    total: 0,
+    percent: 0,
+    stage: 'idle',
+    file_path: null,
+    error: null,
+  },
+  updateError: null,
 
   initApp: async () => {
     set({ loading: true, errorMessage: null });
     try {
-      const vaultIndex = await invoke<VaultIndex | null>('get_vault_bootstrap');
+      const [vaultIndex, appVersion] = await Promise.all([
+        invoke<VaultIndex | null>('get_vault_bootstrap'),
+        getInstalledAppVersion(),
+      ]);
+      set({ appVersion });
       if (vaultIndex) {
         set({
           vaultPath: vaultIndex.vault_path,
@@ -590,6 +632,120 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           },
         });
       }
+    }
+  },
+
+  setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
+
+  dismissUpdateBanner: () =>
+    set((s) => ({
+      updateBannerDismissedVersion: s.updateInfo?.latest_version ?? s.updateBannerDismissedVersion,
+    })),
+
+  setUpdateProgress: (updateProgress) =>
+    set((s) => ({
+      updateProgress,
+      updateError: updateProgress.stage === 'error' ? updateProgress.error ?? 'Ошибка обновления' : s.updateError,
+    })),
+
+  checkForUpdates: async (manual = false) => {
+    const state = get();
+    if (state.updateChecking) return;
+    if (!manual && !shouldRunAutoUpdateCheck()) return;
+
+    set({ updateChecking: true, ...(manual ? { updateError: null } : {}) });
+    try {
+      const info = await checkForAppUpdate();
+      markUpdateCheckedNow();
+      set((s) => ({
+        updateInfo: info,
+        appVersion: info.current_version || s.appVersion,
+        updateChecking: false,
+        updateError: null,
+        updateBannerDismissedVersion: manual ? null : s.updateBannerDismissedVersion,
+      }));
+      if (manual) {
+        if (info.update_available) {
+          toast.success(`Найдено обновление v${info.latest_version}`);
+        } else {
+          toast.info(`У вас установлена последняя версия v${info.current_version}`);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({
+        updateChecking: false,
+        ...(manual ? { updateError: msg } : {}),
+      });
+      if (manual) {
+        toast.error(`Не удалось проверить обновления: ${msg}`);
+      }
+    }
+  },
+
+  startAppUpdate: async () => {
+    const state = get();
+    const info = state.updateInfo;
+    if (!info || !info.update_available || state.updateProgress.stage === 'downloading') return;
+
+    set({
+      updateError: null,
+      updateProgress: {
+        downloaded: 0,
+        total: info.asset_size || 0,
+        percent: 0,
+        stage: 'downloading',
+        file_path: state.updateProgress.file_path,
+        error: null,
+      },
+    });
+
+    try {
+      // Сохраняем несохранённые заметки перед возможным перезапуском на Windows
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('localnotes:flush-active-save'));
+      }
+      const dirtyTabs = get().openTabs.filter((t) => t.dirty && t.kind === 'markdown');
+      for (const tab of dirtyTabs) {
+        await get().saveNote(tab.rel_path, tab.content);
+      }
+
+      const readyPath =
+        state.updateProgress.stage === 'ready' ||
+        state.updateProgress.stage === 'needs_permission'
+          ? state.updateProgress.file_path
+          : null;
+
+      await downloadAndInstallAppUpdate(info, readyPath);
+
+      if (!isNative()) {
+        set((s) => ({
+          updateProgress: {
+            ...s.updateProgress,
+            percent: 100,
+            stage: 'ready',
+          },
+        }));
+        toast.success(
+          `Установщик v${info.latest_version} загружен (демо-режим браузера)`
+        );
+      } else if (!isAndroid()) {
+        toast.success(`Установщик v${info.latest_version} запущен, выполняется обновление...`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({
+        updateError: msg,
+        updateProgress: {
+          downloaded: 0,
+          total: info.asset_size || 0,
+          percent: 0,
+          stage: 'error',
+          file_path: null,
+          error: msg,
+        },
+      });
+      toast.error(`Ошибка обновления: ${msg}`);
     }
   },
 }));

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDownToLine,
   CheckCircle2,
   Laptop,
   RefreshCw,
@@ -35,6 +36,11 @@ export function StatusBar() {
   const syncStatus = useAppStore((s) => s.syncStatus);
   const setPairingModalOpen = useAppStore((s) => s.setPairingModalOpen);
   const triggerSyncNow = useAppStore((s) => s.triggerSyncNow);
+  const appVersion = useAppStore((s) => s.appVersion);
+  const updateInfo = useAppStore((s) => s.updateInfo);
+  const updateChecking = useAppStore((s) => s.updateChecking);
+  const checkForUpdates = useAppStore((s) => s.checkForUpdates);
+  const setUpdateModalOpen = useAppStore((s) => s.setUpdateModalOpen);
 
   const soundEnabled = useUiPolishStore((s) => s.soundEnabled);
   const toggleSound = useUiPolishStore((s) => s.toggleSound);
@@ -232,13 +238,80 @@ export function StatusBar() {
                   <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
                 </button>
               </div>
+
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-line pt-2.5 text-[11.5px]">
+                <span className="font-mono text-fg-3">LocalNotes v{appVersion}</span>
+                <button
+                  type="button"
+                  disabled={updateChecking}
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    playPop();
+                    if (updateInfo?.update_available) {
+                      setUpdateModalOpen(true);
+                    } else {
+                      void checkForUpdates(true).then(() => {
+                        if (useAppStore.getState().updateInfo?.update_available) {
+                          useAppStore.getState().setUpdateModalOpen(true);
+                        }
+                      });
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium outline-none transition-colors duration-200 ${
+                    updateInfo?.update_available
+                      ? 'bg-accent/15 text-accent hover:bg-accent/25'
+                      : 'bg-surface text-fg-2 hover:bg-active hover:text-fg'
+                  }`}
+                >
+                  <ArrowDownToLine
+                    className={`h-3 w-3 ${updateChecking ? 'animate-pulse' : ''}`}
+                  />
+                  <span>
+                    {updateInfo?.update_available
+                      ? `Обновить до v${updateInfo.latest_version}`
+                      : updateChecking
+                      ? 'Проверка...'
+                      : 'Проверить обновления'}
+                  </span>
+                </button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
-      {/* Справа: переключатель микро-звуков и компактный бейдж статистики */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Справа: переключатель микро-звуков, кнопка обновления/версии и бейдж статистики */}
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {updateInfo?.update_available ? (
+          <Tooltip label={`Доступна версия v${updateInfo.latest_version}`} side="top">
+            <button
+              type="button"
+              onClick={() => {
+                playPop();
+                setUpdateModalOpen(true);
+              }}
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-full bg-pill px-2.5 text-[11.5px] font-semibold text-pill-fg outline-none transition-[filter,transform] duration-200 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-95 md:h-[26px]"
+            >
+              <ArrowDownToLine className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">v{updateInfo.latest_version}</span>
+            </button>
+          </Tooltip>
+        ) : (
+          <Tooltip label="Проверить обновления на GitHub" side="top">
+            <button
+              type="button"
+              onClick={() => {
+                playTick();
+                setUpdateModalOpen(true);
+                void checkForUpdates(true);
+              }}
+              className="hidden h-[26px] items-center rounded-full px-2 font-mono text-[11px] text-fg-3 outline-none transition-colors duration-200 hover:bg-surface hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 md:inline-flex"
+            >
+              v{appVersion}
+            </button>
+          </Tooltip>
+        )}
+
         <Tooltip
           label={soundEnabled ? 'Выключить звуки интерфейса' : 'Включить звуки интерфейса'}
           side="top"

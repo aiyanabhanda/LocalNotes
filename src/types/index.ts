@@ -125,3 +125,34 @@ export interface AppBootstrap {
 
 export type EditorViewMode = 'live' | 'source' | 'graph';
 export type ThemeMode = 'dark' | 'light';
+
+export interface UpdateInfo {
+  update_available: boolean;
+  current_version: string;
+  latest_version: string;
+  release_title: string;
+  release_notes: string;
+  published_at: string;
+  html_url: string;
+  platform: 'windows' | 'android' | 'desktop' | string;
+  asset_name: string;
+  download_url: string;
+  asset_size: number;
+}
+
+export type UpdateStage =
+  | 'idle'
+  | 'downloading'
+  | 'ready'
+  | 'needs_permission'
+  | 'installing'
+  | 'error';
+
+export interface UpdateDownloadProgress {
+  downloaded: number;
+  total: number;
+  percent: number;
+  stage: UpdateStage;
+  file_path?: string | null;
+  error?: string | null;
+}

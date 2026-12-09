@@ -744,3 +744,48 @@ pub async fn sync_now(
 
     Ok(results)
 }
+
+#[tauri::command]
+pub fn get_app_version(app: AppHandle) -> String {
+    crate::updater::normalize_version(&app.package_info().version.to_string())
+}
+
+#[tauri::command]
+pub async fn check_for_app_update(app: AppHandle) -> Result<crate::updater::UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    crate::updater::check_for_release(&current).await
+}
+
+#[tauri::command]
+pub fn parse_github_release_json(
+    app: AppHandle,
+    json: String,
+) -> Result<crate::updater::UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    crate::updater::parse_github_release_raw(&json, &current)
+}
+
+#[tauri::command]
+pub async fn download_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+    version: String,
+    expected_size: u64,
+) -> Result<String, String> {
+    crate::updater::download_update_installer(
+        &app,
+        &state,
+        &download_url,
+        &asset_name,
+        &version,
+        expected_size,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn install_downloaded_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    crate::updater::install_downloaded_update(&app, &state)
+}
