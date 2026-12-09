@@ -38,6 +38,7 @@ function loadSavedTheme(): ThemeMode {
 
 function applyThemeClass(theme: ThemeMode) {
   if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', theme);
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
     } else {
@@ -183,7 +184,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     state: 'idle',
     message: 'Офлайн / готов к синхронизации',
   },
-  appVersion: '2.0.2',
+  appVersion: '2.0.3',
   updateInfo: null,
   updateChecking: false,
   updateBannerDismissedVersion: null,

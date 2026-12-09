@@ -1,11 +1,17 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDownLeft, ArrowUpRight, Hash, Sparkles, X } from 'lucide-react';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useAppStore } from '../../store/useAppStore';
-import { BACKDROP_VARIANTS, LIST_ITEM, LIST_STAGGER, SPRING_PANEL } from '../../styles/motion';
+import { BACKDROP_VARIANTS, SPRING_PANEL } from '../../styles/motion';
 
 const PANEL_WIDTH = 288;
+
+const MOBILE_SCROLL_STYLE: CSSProperties = {
+  touchAction: 'pan-y',
+  overscrollBehavior: 'contain',
+  WebkitOverflowScrolling: 'touch',
+};
 
 const noExt = (p: string) => p.replace(/\.md$/i, '').toLowerCase();
 
@@ -112,22 +118,16 @@ export function RightPanel() {
         ) : incoming.length === 0 ? (
           <p className="px-1 text-[13px] text-fg-3">На эту заметку пока никто не ссылается</p>
         ) : (
-          <motion.ul
-            key={activeTabPath}
-            variants={LIST_STAGGER}
-            initial="hidden"
-            animate="visible"
-            className="space-y-2"
-          >
+          <ul className="space-y-2">
             {incoming.map((item, idx) => (
-              <motion.li key={`${item.source_path}-${item.line_number}-${idx}`} variants={LIST_ITEM}>
+              <li key={`${item.source_path}-${item.line_number}-${idx}`}>
                 <button
                   type="button"
                   onClick={() => {
                     void openNote(item.source_path);
                     if (isMobile) setRightPanelOpen(false);
                   }}
-                  className="block w-full rounded-[16px] bg-elevated p-3.5 text-left outline-none transition-[background-color,transform] duration-200 hover:bg-active focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.985]"
+                  className="block w-full rounded-[16px] bg-elevated p-3.5 text-left outline-none hover:bg-active focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.985]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[13.5px] font-semibold text-fg">
@@ -145,9 +145,9 @@ export function RightPanel() {
                     />
                   </p>
                 </button>
-              </motion.li>
+              </li>
             ))}
-          </motion.ul>
+          </ul>
         )}
       </section>
 
@@ -161,24 +161,18 @@ export function RightPanel() {
         {outgoing.length === 0 ? (
           <p className="px-1 text-[13px] text-fg-3">В заметке нет исходящих ссылок</p>
         ) : (
-          <motion.ul
-            key={`out-${activeTabPath}`}
-            variants={LIST_STAGGER}
-            initial="hidden"
-            animate="visible"
-            className="space-y-1.5"
-          >
+          <ul className="space-y-1.5">
             {outgoing.map((target) => {
               const exists = noteExists(target);
               return (
-                <motion.li key={target} variants={LIST_ITEM}>
+                <li key={target}>
                   <button
                     type="button"
                     onClick={() => {
                       void openNoteByWikiLink(target);
                       if (isMobile) setRightPanelOpen(false);
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-[16px] bg-elevated px-3.5 py-2.5 text-left outline-none transition-[background-color,transform] duration-200 hover:bg-active focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.985]"
+                    className="flex w-full items-center justify-between gap-2 rounded-[16px] bg-elevated px-3.5 py-2.5 text-left outline-none hover:bg-active focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.985]"
                   >
                     <span className="truncate text-[13.5px] font-medium text-fg">{target}</span>
                     {!exists && (
@@ -188,10 +182,10 @@ export function RightPanel() {
                       </span>
                     )}
                   </button>
-                </motion.li>
+                </li>
               );
             })}
-          </motion.ul>
+          </ul>
         )}
       </section>
 
@@ -252,8 +246,8 @@ export function RightPanel() {
               initial="hidden"
               animate="visible"
               exit="exit"
-              onClick={() => setRightPanelOpen(false)}
-              className="fixed inset-0 z-40 bg-[var(--scrim)] backdrop-blur-sm"
+              aria-hidden="true"
+              className="fixed inset-0 z-40 bg-black/45"
             />
             <motion.aside
               key="mobile-right-drawer"
@@ -261,14 +255,6 @@ export function RightPanel() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={SPRING_PANEL}
-              drag="x"
-              dragConstraints={{ left: 0, right: 320 }}
-              dragElastic={0.08}
-              onDragEnd={(_, info) => {
-                if (info.offset.x > 70 || info.velocity.x > 300) {
-                  setRightPanelOpen(false);
-                }
-              }}
               aria-label="Связи и теги"
               style={{
                 paddingTop: 'env(safe-area-inset-top)',
@@ -284,12 +270,15 @@ export function RightPanel() {
                   type="button"
                   aria-label="Закрыть панель связей"
                   onClick={() => setRightPanelOpen(false)}
-                  className="flex h-11 w-11 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-elevated hover:text-fg active:scale-90"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-fg-2 hover:bg-elevated hover:text-fg active:scale-90"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-2">
+              <div
+                style={MOBILE_SCROLL_STYLE}
+                className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-6 pt-2"
+              >
                 {panelBody}
               </div>
             </motion.aside>

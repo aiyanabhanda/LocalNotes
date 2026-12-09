@@ -64,20 +64,6 @@ button {
   background: color-mix(in srgb, var(--accent-blue) 30%, transparent);
 }
 
-/* Плавный fallback-переход темы для движков без View Transitions API */
-.theme-transition,
-.theme-transition *,
-.theme-transition *::before,
-.theme-transition *::after {
-  transition:
-    background-color 0.32s ease,
-    border-color 0.32s ease,
-    color 0.32s ease,
-    fill 0.32s ease,
-    stroke 0.32s ease,
-    box-shadow 0.32s ease !important;
-}
-
 /* --------------------------------------------------------------------------
    CodeMirror 6 — Live Preview & Дзен-режим
    -------------------------------------------------------------------------- */

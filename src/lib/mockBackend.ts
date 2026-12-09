@@ -698,7 +698,21 @@ fn compute_sync_plan(local: &[Entry], remote: &[Entry]) -> Vec<Action> {
     age += 1;
   }
 
+  const smallGraphParam =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('smallGraph') : null;
+  if (smallGraphParam === '3') {
+    files.clear();
+    folders.clear();
+    put('Welcome.md', '# Привет, LocalNotes\n\nСвязано с [[Идеи]] и [[Проекты]].\n', 1);
+    put('Идеи.md', '# Идеи\n\nОбратная ссылка на [[Welcome]] и [[Проекты]].\n', 2);
+    put('Проекты.md', '# Проекты\n\nПлан работы из [[Welcome]].\n', 3);
+    return;
+  }
+
   // === 340 дополнительных узлов графа в подпапках (всего 368+ узлов) для стресс-теста LOD и анти-перекрытия ===
+  if (smallGraphParam === '1') {
+    return;
+  }
   const clusters: Array<{ folder: string; prefix: string; hubs: string[]; tag: string }> = [
     {
       folder: 'Проекты/Архив',
@@ -1332,7 +1346,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
     }
 
     case 'get_app_version':
-      return '2.0.2';
+      return '2.0.3';
 
     case 'check_for_app_update': {
       const params =
@@ -1342,7 +1356,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
           ? 'android'
           : 'windows';
-      const currentVersion = '2.0.2';
+      const currentVersion = '2.0.3';
 
       if (mockVer) {
         const cleanVer = mockVer.replace(/^v/i, '');
@@ -1426,7 +1440,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         published_at?: string;
         assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
       };
-      const currentVersion = '2.0.2';
+      const currentVersion = '2.0.3';
       const cleanLatest = String(rel.tag_name ?? currentVersion).replace(/^v/i, '');
       const asset = (rel.assets ?? []).find((a) => a.name.toLowerCase().endsWith('.apk'));
       return {
