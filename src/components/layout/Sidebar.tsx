@@ -149,10 +149,10 @@ const FileTreeRow = React.memo(function FileTreeRow({
         isMobile ? 'h-11 text-[14.5px]' : 'h-[34px]'
       } ${
         isDropHover
-          ? 'bg-elevated ring-2 ring-accent/60'
+          ? 'bg-white/[0.10] ring-1 ring-accent/60'
           : isActive
-          ? 'bg-pill text-pill-fg'
-          : 'text-fg-2 hover:bg-elevated hover:text-fg'
+          ? 'bg-white/[0.12] font-medium text-fg'
+          : 'text-fg-2 hover:bg-white/[0.06] hover:text-fg'
       }`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -484,7 +484,7 @@ export function Sidebar() {
                 paddingTop: 'env(safe-area-inset-top)',
                 paddingBottom: 'env(safe-area-inset-bottom)',
               }}
-              className="fixed inset-y-0 left-0 z-50 flex w-[84vw] max-w-[320px] flex-col overflow-hidden rounded-r-[28px] bg-surface shadow-modal"
+              className="glass-popover fixed inset-y-0 left-0 z-50 flex w-[84vw] max-w-[320px] flex-col overflow-hidden rounded-r-[24px] border-l-0"
             >
               {/* Шапка шторки */}
               <div className="flex h-[56px] shrink-0 items-center justify-between gap-2 px-4">
@@ -499,9 +499,9 @@ export function Sidebar() {
                     playTick();
                     void handleSwitchVault();
                   }}
-                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-elevated px-3 text-[12.5px] font-medium text-fg-2 transition-colors hover:text-fg active:scale-95"
+                  className="glass-pill inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-fg-2 transition-colors hover:text-fg active:scale-95"
                 >
-                  <FolderOpen className="h-4 w-4 text-accent" />
+                  <FolderOpen className="h-4 w-4 text-fg-2" strokeWidth={1.6} />
                   <span>Сменить</span>
                 </button>
                 <button
@@ -523,9 +523,9 @@ export function Sidebar() {
                     void createNewNote();
                     setSidebarOpen(false);
                   }}
-                  className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-pill px-4 text-[14px] font-medium text-pill-fg outline-none active:scale-[0.97]"
+                  className="glass-cta inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 text-[14px] font-medium outline-none active:scale-[0.97]"
                 >
-                  <FilePlus2 className="h-[18px] w-[18px]" />
+                  <FilePlus2 className="h-[18px] w-[18px]" strokeWidth={1.6} />
                   Новая заметка
                 </button>
                 <button
@@ -560,7 +560,7 @@ export function Sidebar() {
 
               {/* Капсула поиска */}
               <div className="shrink-0 px-4 pb-2.5">
-                <div className="flex h-11 items-center gap-2.5 rounded-full bg-elevated px-4 focus-within:ring-2 focus-within:ring-accent/50">
+                <div className="glass-pill flex h-11 items-center gap-2.5 rounded-full px-4 focus-within:ring-2 focus-within:ring-accent/50">
                   <Search className="h-4 w-4 shrink-0 text-fg-3" />
                   <input
                     value={sidebarFilter}
@@ -632,7 +632,7 @@ export function Sidebar() {
       initial={false}
       animate={{ width: sidebarOpen ? EXPANDED_WIDTH : RAIL_WIDTH }}
       transition={SPRING_PANEL}
-      className="relative z-20 h-full shrink-0 bg-surface"
+      className="relative z-20 h-full shrink-0 border-r border-line bg-white/[0.03] backdrop-blur-md"
     >
       {/* ---------- Mini-Rail ---------- */}
       <motion.div
@@ -729,9 +729,9 @@ export function Sidebar() {
                 playPop();
                 void createNewNote();
               }}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-elevated px-4 text-[13.5px] font-medium text-fg outline-none hover:bg-active focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97]"
+              className="glass-cta inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full px-4 text-[13.5px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97]"
             >
-              <FilePlus2 className="h-[18px] w-[18px] text-accent" />
+              <FilePlus2 className="h-[17px] w-[17px]" strokeWidth={1.6} />
               Новая заметка
             </button>
             <IconButton
@@ -763,7 +763,7 @@ export function Sidebar() {
 
           {/* Капсула поиска */}
           <div className="shrink-0 px-4 pb-2">
-            <div className="flex h-10 items-center gap-2.5 rounded-full bg-elevated px-4 focus-within:ring-2 focus-within:ring-accent/50">
+            <div className="glass-pill flex h-9 items-center gap-2.5 rounded-full px-3.5 focus-within:ring-2 focus-within:ring-accent/50">
               <Search className="h-4 w-4 shrink-0 text-fg-3" />
               <input
                 value={sidebarFilter}

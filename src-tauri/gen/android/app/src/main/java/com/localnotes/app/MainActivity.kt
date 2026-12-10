@@ -378,7 +378,7 @@ class MainActivity : TauriActivity() {
 
   private fun applySystemBarTheme(isDark: Boolean) {
     try {
-      val bg = if (isDark) Color.parseColor("#131314") else Color.parseColor("#FFFFFF")
+      val bg = if (isDark) Color.parseColor("#181A1F") else Color.parseColor("#EEF1F6")
       window.decorView.setBackgroundColor(bg)
       @Suppress("DEPRECATION")
       window.statusBarColor = bg
@@ -975,10 +975,10 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    val geminiDarkBg = Color.parseColor("#131314")
+    val frostedDarkBg = Color.parseColor("#181A1F")
     enableEdgeToEdge(
-      statusBarStyle = SystemBarStyle.dark(geminiDarkBg),
-      navigationBarStyle = SystemBarStyle.dark(geminiDarkBg),
+      statusBarStyle = SystemBarStyle.dark(frostedDarkBg),
+      navigationBarStyle = SystemBarStyle.dark(frostedDarkBg),
     )
     super.onCreate(savedInstanceState)
 

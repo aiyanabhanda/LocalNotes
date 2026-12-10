@@ -52,10 +52,10 @@ export function UpdateBanner({ floating = false }: { floating?: boolean }) {
           className={
             floating
               ? 'mx-auto w-full max-w-[780px]'
-              : 'shrink-0 border-b border-line bg-canvas/90 px-3 py-2 backdrop-blur-md sm:px-4'
+              : 'shrink-0 border-b border-line bg-transparent px-3 py-2 sm:px-4'
           }
         >
-          <div className="relative overflow-hidden rounded-[22px] border border-accent/25 bg-elevated/95 px-3.5 py-2.5 shadow-float sm:rounded-full sm:px-4 sm:py-2">
+          <div className="glass-popover relative overflow-hidden rounded-[22px] px-3.5 py-2.5 sm:rounded-full sm:px-4 sm:py-2">
             {/* Фоновая полоса прогресса во время скачивания */}
             {isDownloading && (
               <div
@@ -133,7 +133,7 @@ export function UpdateBanner({ floating = false }: { floating?: boolean }) {
                     playPop();
                     void startAppUpdate();
                   }}
-                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-pill px-3.5 text-[12px] font-semibold text-pill-fg outline-none transition-[filter,transform] duration-200 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-95 disabled:opacity-60 sm:flex-initial"
+                  className="glass-cta inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium outline-none transition-[filter,transform] duration-200 focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-95 disabled:opacity-60 sm:flex-initial"
                 >
                   {isDownloading ? (
                     <>

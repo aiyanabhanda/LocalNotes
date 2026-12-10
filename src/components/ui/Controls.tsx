@@ -23,7 +23,7 @@ export function Tooltip({ label, side = 'bottom', children, className = '' }: To
       {children}
       <span
         role="tooltip"
-        className={`pointer-events-none absolute z-50 whitespace-nowrap rounded-full bg-elevated px-3 py-1 text-[12px] font-medium text-fg opacity-0 shadow-float transition-opacity duration-150 group-hover/tip:opacity-100 group-hover/tip:delay-300 ${SIDE_CLASS[side]}`}
+        className={`glass-popover pointer-events-none absolute z-50 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium text-fg opacity-0 transition-opacity duration-150 group-hover/tip:opacity-100 group-hover/tip:delay-300 ${SIDE_CLASS[side]}`}
       >
         {label}
       </span>
@@ -51,8 +51,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       aria-label={label}
       className={`inline-flex ${dims} shrink-0 items-center justify-center rounded-full outline-none transition-[background-color,color,transform] duration-200 focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90 ${
         active
-          ? 'bg-pill text-pill-fg'
-          : 'text-fg-2 hover:bg-elevated hover:text-fg'
+          ? 'border border-[var(--glass-border-strong)] bg-white/[0.12] text-fg'
+          : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
       } ${className}`}
       {...rest}
     >

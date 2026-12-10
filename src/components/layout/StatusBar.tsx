@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowDownToLine,
+  AudioLines,
   CheckCircle2,
   Laptop,
   RefreshCw,
@@ -16,7 +17,6 @@ import { useAppStore } from '../../store/useAppStore';
 import { useUiPolishStore } from '../../store/useUiPolishStore';
 import { M3_EMPHASIZED_EASE } from '../../styles/motion';
 import { playPop, playTick } from '../../utils/sound';
-import { SparkleIcon } from '../ui/SparkleIcon';
 import { Tooltip } from '../ui/Controls';
 
 function formatPeersLabel(count: number): string {
@@ -27,9 +27,27 @@ function formatPeersLabel(count: number): string {
   return `${count} пиров`;
 }
 
+function formatWordsLabel(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} слово`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} слова`;
+  return `${count} слов`;
+}
+
+function formatNotesLabel(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} заметка`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} заметки`;
+  return `${count} заметок`;
+}
+
 export function StatusBar() {
   const openTabs = useAppStore((s) => s.openTabs);
   const activeTabPath = useAppStore((s) => s.activeTabPath);
+  const viewMode = useAppStore((s) => s.viewMode);
+  const notes = useAppStore((s) => s.notes);
   const deviceInfo = useAppStore((s) => s.deviceInfo);
   const discoveredPeers = useAppStore((s) => s.discoveredPeers);
   const pairedPeers = useAppStore((s) => s.pairedPeers);
@@ -64,7 +82,6 @@ export function StatusBar() {
     return () => window.removeEventListener('localnotes:close-statusbar-popover', onBackClose);
   }, []);
 
-  // Закрываем поповер при клике снаружи или по Escape
   useEffect(() => {
     if (!popoverOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -87,11 +104,11 @@ export function StatusBar() {
   }, [popoverOpen]);
 
   const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
+  const isEmptyHome = !activeTab && viewMode !== 'graph';
   const wordCount =
     activeTab && activeTab.kind === 'markdown'
       ? activeTab.content.trim().split(/\s+/).filter(Boolean).length
       : 0;
-  const readingMin = Math.max(1, Math.ceil(wordCount / 190));
   const docBadge = activeTab ? getFileBadge(activeTab.rel_path) : null;
 
   const isSyncing = syncStatus.state === 'syncing';
@@ -105,10 +122,10 @@ export function StatusBar() {
 
   return (
     <footer
-      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      className="relative z-30 flex min-h-[40px] shrink-0 items-center justify-between gap-2 border-t border-line bg-canvas px-3 text-[12px] text-fg-3 md:min-h-[34px] md:gap-4 md:px-4"
+      style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 4px)' }}
+      className="relative z-30 flex min-h-[42px] shrink-0 items-center justify-between gap-2 border-t border-line bg-black/[0.10] px-3 text-[12px] text-fg-3 backdrop-blur-md md:min-h-[38px] md:gap-4 md:px-4"
     >
-      {/* Слева: единая интерактивная капсула статуса + поповер Wi-Fi */}
+      {/* Слева: стеклянная пилл-капсула устройства + поповер Wi-Fi */}
       <div ref={popoverAnchorRef} className="relative flex min-w-0 items-center">
         <button
           type="button"
@@ -119,26 +136,29 @@ export function StatusBar() {
           }}
           aria-expanded={popoverOpen}
           aria-label="Сетевой статус и устройства"
-          className={`inline-flex h-[30px] max-w-[230px] items-center gap-2 rounded-full px-3 text-[12px] font-medium outline-none transition-[background-color,color] duration-200 focus-visible:ring-2 focus-visible:ring-accent/60 md:h-[26px] md:max-w-none ${
+          className={`glass-pill inline-flex h-[28px] max-w-[230px] items-center gap-2 rounded-full px-3 text-[11.5px] font-medium outline-none transition-[background-color,color,transform] duration-150 focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.98] md:max-w-none ${
             popoverOpen
-              ? 'bg-pill text-pill-fg'
-              : 'bg-surface text-fg-2 hover:bg-elevated hover:text-fg'
+              ? 'border-[var(--glass-border-strong)] bg-white/[0.14] text-fg'
+              : 'text-fg-2 hover:bg-white/[0.09] hover:text-fg'
           }`}
         >
-          {isSyncing ? (
-            <SparkleIcon size={13} className="animate-sparkle" />
-          ) : (
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{
-                background: isError
-                  ? '#F28B82'
-                  : peersCount > 0
-                  ? 'linear-gradient(135deg, #34A853 0%, #8AB4F8 100%)'
-                  : '#8E918F',
-              }}
-            />
-          )}
+          <span
+            className={`h-[7px] w-[7px] shrink-0 rounded-full ${isSyncing ? 'animate-pulse' : ''}`}
+            style={{
+              backgroundColor: isError
+                ? '#F28B82'
+                : isSyncing
+                ? '#C8D0EA'
+                : peersCount > 0
+                ? '#86EFAC'
+                : '#B8C0D0',
+              boxShadow: isError
+                ? '0 0 8px rgba(242, 139, 130, 0.65)'
+                : peersCount > 0
+                ? '0 0 8px rgba(134, 239, 172, 0.65)'
+                : '0 0 7px rgba(200, 208, 234, 0.55)',
+            }}
+          />
           <span className="truncate">
             {deviceInfo?.device_name ?? 'LocalNotes'} · {formatPeersLabel(peersCount)}
           </span>
@@ -154,12 +174,12 @@ export function StatusBar() {
               transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
               role="dialog"
               aria-label="Детали Wi-Fi синхронизации"
-              className="absolute bottom-[calc(100%+10px)] left-0 z-50 w-[min(320px,calc(100vw-24px))] rounded-[20px] border border-line bg-elevated p-4 shadow-modal"
+              className="glass-popover absolute bottom-[calc(100%+10px)] left-0 z-50 w-[min(320px,calc(100vw-24px))] rounded-[18px] p-4"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-accent">
-                    <Wifi className="h-4 w-4" />
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="glass-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-2">
+                    <Wifi className="h-4 w-4" strokeWidth={1.6} />
                   </span>
                   <div className="min-w-0">
                     <div className="truncate text-[13.5px] font-semibold text-fg">
@@ -173,19 +193,20 @@ export function StatusBar() {
                     </div>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-full bg-surface px-2.5 py-0.5 font-mono text-[11px] text-fg-2">
+                <span className="glass-pill shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[10.5px] text-fg-2">
                   mDNS
                 </span>
               </div>
 
-              <div className="mt-3.5 space-y-2 rounded-[14px] bg-surface px-3.5 py-2.5 text-[12px]">
+              <div className="mt-3.5 space-y-2 rounded-[14px] border border-line bg-white/[0.04] px-3.5 py-2.5 text-[12px]">
                 <div className="flex items-center justify-between">
                   <span className="text-fg-3">Сохранение</span>
                   <span className="inline-flex items-center gap-1.5 font-medium text-fg-2">
                     <CheckCircle2
                       className={`h-3.5 w-3.5 ${
-                        activeTab?.dirty ? 'text-amber-400' : 'text-emerald-400'
+                        activeTab?.dirty ? 'text-amber-300' : 'text-emerald-300'
                       }`}
+                      strokeWidth={1.6}
                     />
                     {activeTab?.dirty ? 'Есть несохранённые правки' : 'Все изменения сохранены'}
                   </span>
@@ -202,7 +223,7 @@ export function StatusBar() {
                   <span className="text-fg-3">Статус</span>
                   <span
                     className={`truncate text-right ${
-                      isError ? 'text-rose-400' : isSyncing ? 'text-accent' : 'text-fg-2'
+                      isError ? 'text-rose-300' : isSyncing ? 'text-accent' : 'text-fg-2'
                     }`}
                   >
                     {syncStatus.message}
@@ -218,9 +239,9 @@ export function StatusBar() {
                     playPop();
                     setPairingModalOpen(true);
                   }}
-                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-pill px-3.5 text-[12.5px] font-medium text-pill-fg outline-none transition-[filter,transform] duration-200 hover:brightness-110 active:scale-95"
+                  className="glass-cta inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium outline-none transition-transform duration-150 active:scale-[0.97]"
                 >
-                  <Laptop className="h-3.5 w-3.5" />
+                  <Laptop className="h-3.5 w-3.5" strokeWidth={1.6} />
                   Подключить устройство
                 </button>
                 <button
@@ -233,9 +254,9 @@ export function StatusBar() {
                     });
                   }}
                   title="Синхронизировать сейчас"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-fg-2 outline-none transition-[background-color,color,transform] duration-200 hover:bg-active hover:text-fg active:scale-90 disabled:opacity-50"
+                  className="glass-pill inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-2 outline-none transition-colors hover:bg-white/[0.12] hover:text-fg active:scale-90 disabled:opacity-50"
                 >
-                  <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} strokeWidth={1.6} />
                 </button>
               </div>
 
@@ -259,12 +280,13 @@ export function StatusBar() {
                   }}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium outline-none transition-colors duration-200 ${
                     updateInfo?.update_available
-                      ? 'bg-accent/15 text-accent hover:bg-accent/25'
-                      : 'bg-surface text-fg-2 hover:bg-active hover:text-fg'
+                      ? 'glass-cta text-fg'
+                      : 'glass-pill text-fg-2 hover:text-fg'
                   }`}
                 >
                   <ArrowDownToLine
                     className={`h-3 w-3 ${updateChecking ? 'animate-pulse' : ''}`}
+                    strokeWidth={1.6}
                   />
                   <span>
                     {updateInfo?.update_available
@@ -280,9 +302,9 @@ export function StatusBar() {
         </AnimatePresence>
       </div>
 
-      {/* Справа: переключатель микро-звуков, кнопка обновления/версии и бейдж статистики */}
+      {/* Справа: на главном экране — звук и активность; в редакторе и графе — счётчик слов */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        {updateInfo?.update_available ? (
+        {updateInfo?.update_available && (
           <Tooltip label={`Доступна версия v${updateInfo.latest_version}`} side="top">
             <button
               type="button"
@@ -290,13 +312,15 @@ export function StatusBar() {
                 playPop();
                 setUpdateModalOpen(true);
               }}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-full bg-pill px-2.5 text-[11.5px] font-semibold text-pill-fg outline-none transition-[filter,transform] duration-200 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-95 md:h-[26px]"
+              className="glass-cta inline-flex h-[26px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium outline-none transition-transform active:scale-95"
             >
-              <ArrowDownToLine className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">v{updateInfo.latest_version}</span>
+              <ArrowDownToLine className="h-3 w-3" strokeWidth={1.6} />
+              <span>v{updateInfo.latest_version}</span>
             </button>
           </Tooltip>
-        ) : (
+        )}
+
+        {!updateInfo?.update_available && !isMobile && (
           <Tooltip label="Проверить обновления на GitHub" side="top">
             <button
               type="button"
@@ -305,50 +329,66 @@ export function StatusBar() {
                 setUpdateModalOpen(true);
                 void checkForUpdates(true);
               }}
-              className="hidden h-[26px] items-center rounded-full px-2 font-mono text-[11px] text-fg-3 outline-none transition-colors duration-200 hover:bg-surface hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 md:inline-flex"
+              className="inline-flex h-[26px] items-center rounded-full px-2 font-mono text-[11px] text-fg-3 outline-none transition-colors hover:bg-white/[0.06] hover:text-fg"
             >
               v{appVersion}
             </button>
           </Tooltip>
         )}
 
-        <Tooltip
-          label={soundEnabled ? 'Выключить звуки интерфейса' : 'Включить звуки интерфейса'}
-          side="top"
-        >
-          <button
-            type="button"
-            aria-label={soundEnabled ? 'Выключить звуки интерфейса' : 'Включить звуки интерфейса'}
-            onClick={() => {
-              const wasEnabled = soundEnabled;
-              toggleSound();
-              if (!wasEnabled) {
-                playTick();
-              }
-            }}
-            className="flex h-[26px] w-[26px] items-center justify-center rounded-full text-fg-2 outline-none transition-[background-color,color,transform] duration-200 hover:bg-surface hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90"
-          >
-            {soundEnabled ? (
-              <Volume2 className="h-3.5 w-3.5 text-accent" />
-            ) : (
-              <VolumeX className="h-3.5 w-3.5 text-fg-3" />
-            )}
-          </button>
-        </Tooltip>
-
-        <span className="inline-flex h-[30px] items-center rounded-full bg-surface px-3 font-mono text-[11.5px] text-fg-2 md:h-[26px]">
-          {activeTab
-            ? activeTab.kind === 'pdf'
-              ? 'PDF-документ'
-              : activeTab.kind === 'book'
-              ? `Книга · ${docBadge ?? 'E-Book'}`
-              : isMobile
-              ? `${wordCount} слов`
-              : `${wordCount} слов · ~${readingMin} мин чтения`
-            : isMobile
-            ? '—'
-            : 'Нет открытой заметки'}
-        </span>
+        {isEmptyHome ? (
+          <div className="flex items-center gap-1">
+            <Tooltip
+              label={soundEnabled ? 'Выключить звуки интерфейса' : 'Включить звуки интерфейса'}
+              side="top"
+            >
+              <button
+                type="button"
+                aria-label={soundEnabled ? 'Выключить звуки интерфейса' : 'Включить звуки интерфейса'}
+                onClick={() => {
+                  const wasEnabled = soundEnabled;
+                  toggleSound();
+                  if (!wasEnabled) {
+                    playTick();
+                  }
+                }}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-fg-3 outline-none transition-colors hover:bg-white/[0.08] hover:text-fg active:scale-90"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-4 w-4 text-fg-2" strokeWidth={1.6} />
+                ) : (
+                  <VolumeX className="h-4 w-4 text-fg-3" strokeWidth={1.6} />
+                )}
+              </button>
+            </Tooltip>
+            <Tooltip label="Синхронизация и активность сети" side="top">
+              <button
+                type="button"
+                aria-label="Синхронизация и активность сети"
+                onClick={() => {
+                  playTick();
+                  setPairingModalOpen(true);
+                }}
+                className="glass-pill flex h-7 w-7 items-center justify-center rounded-full text-fg-2 outline-none transition-colors hover:bg-white/[0.12] hover:text-fg active:scale-90"
+              >
+                <AudioLines
+                  className={`h-3.5 w-3.5 ${isSyncing ? 'animate-pulse text-fg' : ''}`}
+                  strokeWidth={1.6}
+                />
+              </button>
+            </Tooltip>
+          </div>
+        ) : (
+          <span className="px-1 text-[11.5px] font-medium text-fg-3">
+            {activeTab
+              ? activeTab.kind === 'pdf'
+                ? 'PDF'
+                : activeTab.kind === 'book'
+                ? docBadge ?? 'E-Book'
+                : formatWordsLabel(wordCount)
+              : formatNotesLabel(notes.length)}
+          </span>
+        )}
       </div>
     </footer>
   );

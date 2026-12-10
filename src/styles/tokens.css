@@ -1,71 +1,113 @@
 ﻿/* ==========================================================================
-   LocalNotes — Gemini-style design tokens (tonal elevation)
+   LocalNotes — Dark Frosted Glass Design Tokens
    Светлая тема — :root, тёмная — .dark (класс на <html>)
    ========================================================================== */
 
 :root {
-  /* Surfaces */
-  --bg-canvas: #ffffff;
-  --bg-surface: #f0f4f9;
-  --bg-surface-elevated: #e9eef6;
-  --bg-surface-active: #dde3ea;
-  --bg-pill-active: #d3e3fd;
-  --text-pill-active: #041e49;
+  /* Canvas & solid fallback surfaces */
+  --bg-canvas: #eef1f6;
+  --bg-canvas-2: #e6ebf2;
+  --bg-surface: rgba(255, 255, 255, 0.68);
+  --bg-surface-elevated: rgba(255, 255, 255, 0.88);
+  --bg-surface-active: rgba(15, 23, 42, 0.08);
+  --bg-pill-active: rgba(15, 23, 42, 0.10);
+  --text-pill-active: #111827;
+
+  /* Glassmorphism tokens */
+  --glass-bg: rgba(255, 255, 255, 0.62);
+  --glass-bg-hover: rgba(255, 255, 255, 0.80);
+  --glass-elevated: rgba(248, 250, 253, 0.88);
+  --glass-pill-bg: rgba(255, 255, 255, 0.56);
+  --glass-border: rgba(15, 23, 42, 0.10);
+  --glass-border-strong: rgba(15, 23, 42, 0.15);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-cta-bg: linear-gradient(135deg, rgba(100, 116, 178, 0.18) 0%, rgba(132, 126, 186, 0.14) 100%);
+  --glass-cta-border: rgba(100, 116, 178, 0.34);
+  --glass-cta-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 8px 24px rgba(71, 85, 130, 0.12);
+
+  /* Ambient background glows */
+  --ambient-glow-top: rgba(120, 140, 190, 0.14);
+  --ambient-glow-bottom: rgba(180, 155, 130, 0.10);
 
   /* Text */
-  --text-primary: #1f1f1f;
-  --text-secondary: #444746;
-  --text-muted: #747775;
+  --text-primary: #16181d;
+  --text-secondary: #4b5563;
+  --text-muted: #6e7480;
 
-  /* Lines & accents */
-  --border-subtle: rgba(31, 31, 31, 0.08);
-  --accent-blue: #0b57d0;
-  --accent-purple: #8e54e9;
-  --accent-gradient: linear-gradient(135deg, #1a73e8 0%, #8e54e9 60%, #d96570 100%);
+  /* Lines & calm monochrome-silver accents */
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --accent-blue: #4c5d8a;
+  --accent-purple: #686b99;
+  --accent-gradient: linear-gradient(135deg, #4c5d8a 0%, #6d739e 100%);
   --accent-glow: radial-gradient(
     circle,
-    rgba(26, 115, 232, 0.1) 0%,
-    rgba(142, 84, 233, 0.06) 50%,
-    transparent 70%
+    rgba(100, 118, 165, 0.14) 0%,
+    rgba(145, 135, 125, 0.06) 52%,
+    transparent 72%
   );
 
   /* Derived */
-  --link-bg: rgba(11, 87, 208, 0.09);
-  --elevation-float: 0 8px 28px rgba(31, 31, 31, 0.12), 0 2px 6px rgba(31, 31, 31, 0.06);
-  --elevation-modal: 0 24px 64px rgba(31, 31, 31, 0.22), 0 4px 16px rgba(31, 31, 31, 0.1);
-  --scrim: rgba(31, 31, 31, 0.32);
+  --link-bg: rgba(76, 93, 138, 0.10);
+  --elevation-float: 0 10px 28px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --elevation-modal: 0 18px 44px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --scrim: rgba(15, 23, 42, 0.32);
 
-  --font-ui: "Plus Jakarta Sans", "Segoe UI Variable", system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", "Segoe UI Variable", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 .dark {
-  --bg-canvas: #131314;
-  --bg-surface: #1e1f20;
-  --bg-surface-elevated: #282a2c;
-  --bg-surface-active: #333537;
-  --bg-pill-active: #004a77;
-  --text-pill-active: #c2e7ff;
+  /* Deep graphite-slate canvas */
+  --bg-canvas: #181a1f;
+  --bg-canvas-2: #1d1f24;
+  --bg-surface: rgba(255, 255, 255, 0.055);
+  --bg-surface-elevated: rgba(38, 41, 48, 0.86);
+  --bg-surface-active: rgba(255, 255, 255, 0.11);
+  --bg-pill-active: rgba(255, 255, 255, 0.13);
+  --text-pill-active: #f2f4f8;
 
-  --text-primary: #e3e3e3;
-  --text-secondary: #c4c7c5;
-  --text-muted: #8e918f;
+  /* Glassmorphism tokens (strictly per Dark Frosted Glass spec) */
+  --glass-bg: rgba(255, 255, 255, 0.055);
+  --glass-bg-hover: rgba(255, 255, 255, 0.085);
+  --glass-elevated: rgba(38, 41, 48, 0.82);
+  --glass-pill-bg: rgba(255, 255, 255, 0.06);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-border-strong: rgba(255, 255, 255, 0.14);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --glass-cta-bg: linear-gradient(
+    135deg,
+    rgba(162, 170, 212, 0.22) 0%,
+    rgba(182, 174, 218, 0.15) 55%,
+    rgba(148, 160, 202, 0.19) 100%
+  );
+  --glass-cta-border: rgba(196, 202, 236, 0.32);
+  --glass-cta-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 24px rgba(0, 0, 0, 0.30);
 
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --accent-blue: #a8c7fa;
-  --accent-purple: #9b72cb;
-  --accent-gradient: linear-gradient(135deg, #4285f4 0%, #9b72cb 55%, #d96570 100%);
+  /* Ambient mesh glows: smoky-blue top + warm bronze-gray bottom-right */
+  --ambient-glow-top: rgba(120, 135, 175, 0.12);
+  --ambient-glow-bottom: rgba(165, 145, 125, 0.09);
+
+  /* Text */
+  --text-primary: #f2f4f8;
+  --text-secondary: #9ca3af;
+  --text-muted: #6e7480;
+
+  /* Lines & calm silver-lavender accents */
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --accent-blue: #c2cadf;
+  --accent-purple: #b6b4d6;
+  --accent-gradient: linear-gradient(135deg, #c8d0e4 0%, #b4b2d4 100%);
   --accent-glow: radial-gradient(
     circle,
-    rgba(138, 180, 248, 0.16) 0%,
-    rgba(155, 114, 203, 0.08) 45%,
-    transparent 70%
+    rgba(120, 135, 175, 0.13) 0%,
+    rgba(165, 145, 125, 0.07) 48%,
+    transparent 72%
   );
 
-  --link-bg: rgba(168, 199, 250, 0.12);
-  --elevation-float: 0 8px 28px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.3);
-  --elevation-modal: 0 24px 64px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.35);
-  --scrim: rgba(0, 0, 0, 0.5);
+  --link-bg: rgba(194, 202, 223, 0.13);
+  --elevation-float: 0 12px 32px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.24);
+  --elevation-modal: 0 16px 40px rgba(0, 0, 0, 0.45), 0 4px 12px rgba(0, 0, 0, 0.28);
+  --scrim: rgba(10, 12, 16, 0.56);
 }
 
 /* --------------------------------------------------------------------------
@@ -85,7 +127,7 @@
   --color-accent: var(--accent-blue);
   --color-accent-2: var(--accent-purple);
 
-  --font-sans: "Plus Jakarta Sans", "Segoe UI Variable", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Segoe UI Variable", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   --shadow-float: var(--elevation-float);
@@ -97,12 +139,12 @@
    -------------------------------------------------------------------------- */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(142, 145, 143, 0.25) transparent;
+  scrollbar-color: rgba(156, 163, 175, 0.22) transparent;
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -110,12 +152,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(142, 145, 143, 0.25);
+  background: rgba(156, 163, 175, 0.22);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(142, 145, 143, 0.45);
+  background: rgba(156, 163, 175, 0.40);
 }
 
 ::-webkit-scrollbar-corner {

@@ -168,19 +168,19 @@ export function QuickSwitcher() {
             aria-label="Быстрый поиск"
             className={`relative w-full ${isMobile ? '' : 'max-w-[600px]'}`}
           >
-            {/* Градиентное свечение при фокусе */}
+            {/* Лёгкое рассеянное свечение при фокусе */}
             {!isMobile && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -inset-[3px] rounded-[31px] blur-xl transition-opacity duration-500"
-                style={{ background: 'var(--accent-gradient)', opacity: focused ? 0.34 : 0 }}
+                className="pointer-events-none absolute -inset-[2px] rounded-[26px] blur-lg transition-opacity duration-300"
+                style={{ background: 'var(--glass-cta-bg)', opacity: focused ? 0.55 : 0 }}
               />
             )}
 
             <div
               style={isMobile ? { paddingBottom: 'env(safe-area-inset-bottom)' } : undefined}
-              className={`relative flex flex-col overflow-hidden bg-elevated/95 shadow-modal backdrop-blur-md ${
-                isMobile ? 'max-h-[88dvh] rounded-t-[28px]' : 'rounded-[28px]'
+              className={`glass-popover relative flex flex-col overflow-hidden ${
+                isMobile ? 'max-h-[88dvh] rounded-t-[24px]' : 'rounded-[24px]'
               }`}
             >
               {isMobile && (

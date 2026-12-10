@@ -100,7 +100,7 @@ export function UpdateModal() {
             aria-label="Обновление LocalNotes"
             onClick={(e) => e.stopPropagation()}
             style={isMobile ? { paddingBottom: 'max(env(safe-area-inset-bottom), 16px)' } : undefined}
-            className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[28px] border border-line bg-elevated shadow-modal md:max-w-[540px] md:rounded-[28px]"
+            className="glass-popover flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[24px] md:max-w-[540px] md:rounded-[24px]"
           >
             {isMobile && (
               <div className="flex justify-center pt-2.5 pb-1">
@@ -281,7 +281,7 @@ export function UpdateModal() {
                     playPop();
                     void startAppUpdate();
                   }}
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-pill px-5 text-[13px] font-semibold text-pill-fg outline-none transition-[filter,transform] duration-200 hover:brightness-110 active:scale-95 disabled:opacity-60"
+                  className="glass-cta inline-flex h-10 items-center gap-2 rounded-full px-5 text-[13px] font-medium outline-none transition-[filter,transform] duration-200 active:scale-95 disabled:opacity-60"
                 >
                   {isDownloading ? (
                     <>

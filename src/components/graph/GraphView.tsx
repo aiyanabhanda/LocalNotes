@@ -1,11 +1,27 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d';
-import { ArrowUpRight, Folder, Link2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
-import { useIsMobile } from '../../hooks/useIsMobile';
-import { invoke } from '../../lib/ipc';
+import {
+  ArrowUpRight,
+  Check,
+  Eye,
+  Filter,
+  FolderInput,
+  Grid2x2,
+  List,
+  Lock,
+  Minus,
+  Pin,
+  Plus,
+  Search,
+  Shuffle,
+  SlidersHorizontal,
+  Trash2,
+  Unlock,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
 import { isHiddenPath, isMarkdownPath } from '../../lib/paths';
-import { readCssVar } from '../../lib/theme';
 import { useAppStore } from '../../store/useAppStore';
 import { M3_EMPHASIZED_EASE, MODAL_VARIANTS } from '../../styles/motion';
 import { playPop, playTick } from '../../utils/sound';
@@ -45,57 +61,18 @@ interface BBox {
 
 interface ThemePalette {
   isDark: boolean;
-  accentBlue: string;
   textPrimary: string;
-  textSecondary: string;
   textMuted: string;
 }
 
-const DARK_PALETTE = ['#8AB4F8', '#C58AF9', '#81C995', '#FDE293', '#F28B82'] as const;
-const LIGHT_PALETTE = ['#1A73E8', '#8E54E9', '#1E8E3E', '#E37400', '#D93025'] as const;
-
-const KNOWN_FOLDER_INDEX: Record<string, number> = {
-  Проекты: 0,
-  Идеи: 1,
-  Дневник: 2,
-  Ресурсы: 3,
-  Библиотека: 3,
-  '': 4,
-};
-
-const LOD_LABEL_MIN_SCALE = 1.35;
-const LOD_LABEL_FULL_SCALE = 2.2;
-const LABEL_PAD_PX = 6;
-const MAX_LABEL_CHARS = 24;
+const LABEL_PAD_PX = 5;
+const MAX_LABEL_CHARS = 22;
 const TRANSPARENT_BG = 'rgba(0,0,0,0)';
 const EMPTY_NODE_LABEL = () => '';
 
 function truncateLabel(text: string): string {
   if (text.length <= MAX_LABEL_CHARS) return text;
   return `${text.slice(0, MAX_LABEL_CHARS)}…`;
-}
-
-function folderColorIndex(folder: string): number {
-  if (folder in KNOWN_FOLDER_INDEX) return KNOWN_FOLDER_INDEX[folder];
-  let hash = 0;
-  for (let i = 0; i < folder.length; i += 1) {
-    hash = (hash * 31 + folder.charCodeAt(i)) >>> 0;
-  }
-  return hash % DARK_PALETTE.length;
-}
-
-function getFolderColor(folder: string, isDark: boolean): string {
-  const idx = folderColorIndex(folder);
-  return isDark ? DARK_PALETTE[idx] : LIGHT_PALETTE[idx];
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean, 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function getEndpointId(endpoint: string | GraphNode): string {
@@ -109,34 +86,6 @@ function rootFolderOf(relPath: string | null): string {
 
 function boxesOverlap(a: BBox, b: BBox): boolean {
   return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
-}
-
-function extractPreviewLines(markdown: string): string[] {
-  const lines: string[] = [];
-  let inFence = false;
-  for (const raw of markdown.split(/\r?\n/)) {
-    const trimmed = raw.trim();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence || !trimmed || /^#\s+/.test(trimmed)) continue;
-    const clean = trimmed
-      .replace(/!\[\[([^\[\]\n]+?)\]\]/g, '')
-      .replace(/\[\[([^\[\]\n]+?)\|([^\[\]\n]+?)\]\]/g, '$2')
-      .replace(/\[\[([^\[\]\n]+?)\]\]/g, '$1')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/(\*\*|__|~~|==)([\s\S]*?)\1/g, '$2')
-      .replace(/^#{1,6}\s+/, '')
-      .replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, '')
-      .replace(/^>\s*/, '')
-      .replace(/(?:^|\s)#[\p{L}_][\p{L}\p{N}_\-/]*/gu, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (clean) lines.push(clean);
-    if (lines.length >= 3) break;
-  }
-  return lines;
 }
 
 interface MemoForceGraphProps {
@@ -156,10 +105,6 @@ interface MemoForceGraphProps {
   onRenderFramePost: (ctx: CanvasRenderingContext2D, globalScale: number) => void;
 }
 
-/**
- * Изолированная обёртка React.memo вокруг ForceGraph2D:
- * открытие предпросмотра, выбор узла, поиск или смена темы НЕ вызывают ре-рендер движка.
- */
 const MemoizedForceGraph = React.memo(function MemoizedForceGraph({
   fgRef,
   width,
@@ -213,32 +158,46 @@ export function GraphView() {
   const theme = useAppStore((s) => s.theme);
   const openNote = useAppStore((s) => s.openNote);
   const openNoteByWikiLink = useAppStore((s) => s.openNoteByWikiLink);
+  const renameItem = useAppStore((s) => s.renameItem);
+  const deleteItem = useAppStore((s) => s.deleteItem);
+  const setQuickSwitcherOpen = useAppStore((s) => s.setQuickSwitcherOpen);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [filterText, setFilterText] = useState('');
   const [showOrphans, setShowOrphans] = useState(true);
+  const [showGrid, setShowGrid] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [previewLines, setPreviewLines] = useState<string[]>([]);
+  const [legendOpen, setLegendOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pinnedIds, setPinnedIds] = useState<Record<string, boolean>>({});
+  const [lockedIds, setLockedIds] = useState<Record<string, boolean>>({});
+  const [movingNode, setMovingNode] = useState(false);
+  const [movePathInput, setMovePathInput] = useState('');
 
   const lastClickRef = useRef<{ id: string; at: number } | null>(null);
   const hasInitialFitRef = useRef(false);
   const hoveredRef = useRef<string | null>(null);
   const selectedRef = useRef<string | null>(null);
   const searchRef = useRef<string>('');
+  const showLabelsRef = useRef<boolean>(showLabels);
+  const pinnedRef = useRef<Record<string, boolean>>(pinnedIds);
+  const lockedRef = useRef<Record<string, boolean>>(lockedIds);
   const activeTabPathRef = useRef<string | null>(activeTabPath);
   const openNoteRef = useRef(openNote);
   const openNoteByWikiLinkRef = useRef(openNoteByWikiLink);
-  const isMobile = useIsMobile();
 
   openNoteRef.current = openNote;
   openNoteByWikiLinkRef.current = openNoteByWikiLink;
   selectedRef.current = selectedNodeId;
   activeTabPathRef.current = activeTabPath;
   searchRef.current = filterText.trim().toLowerCase();
+  showLabelsRef.current = showLabels;
+  pinnedRef.current = pinnedIds;
+  lockedRef.current = lockedIds;
 
-  // Точный замер размеров до первого рендера ForceGraph2D + игнор мелких колебаний < 2px
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -269,17 +228,14 @@ export function GraphView() {
     const isDark = theme === 'dark';
     return {
       isDark,
-      accentBlue: readCssVar('--accent-blue', isDark ? '#A8C7FA' : '#0B57D0'),
-      textPrimary: readCssVar('--text-primary', isDark ? '#E3E3E3' : '#1F1F1F'),
-      textSecondary: readCssVar('--text-secondary', isDark ? '#C4C7C5' : '#444746'),
-      textMuted: readCssVar('--text-muted', isDark ? '#8E918F' : '#747775'),
+      textPrimary: isDark ? '#F2F4F8' : '#16181D',
+      textMuted: isDark ? '#9CA3AF' : '#6E7480',
     };
   }, [theme]);
 
   const themeColorsRef = useRef<ThemePalette>(themeColors);
   themeColorsRef.current = themeColors;
 
-  // Однократная статичная перерисовка canvas без перезапуска d3-симуляции и без сдвига камеры
   const requestStaticRepaint = useCallback(() => {
     const fg = fgRef.current;
     if (!fg) return;
@@ -289,7 +245,6 @@ export function GraphView() {
     }
   }, []);
 
-  // 1) Вычисляем сырую топологию и детерминированную строковую подпись topologyKey
   const rawTopology = useMemo(() => {
     const visibleNotes = notes.filter((n) => !isHiddenPath(n.rel_path));
     const lookup = new Map<string, string>();
@@ -395,8 +350,6 @@ export function GraphView() {
   const rawTopologyRef = useRef(rawTopology);
   rawTopologyRef.current = rawTopology;
 
-  // 2) Замороженный объект graphData, зависящий ИСКЛЮЧИТЕЛЬНО от topologyKey.
-  //    При реальной смене структуры переносит (x, y) сохранившихся узлов, чтобы не «взрывать» граф из (0,0).
   const prevGraphDataRef = useRef<GraphDataBundle>({ nodes: [], links: [] });
 
   const { graphData, neighborMap, nodeById, folderLegend, prioritizedNodes } = useMemo(() => {
@@ -460,7 +413,6 @@ export function GraphView() {
       folderLegend: legend,
       prioritizedNodes: sortedForLabels,
     };
-    // Намеренно зависим ТОЛЬКО от topologyKey!
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawTopology.topologyKey]);
 
@@ -473,7 +425,6 @@ export function GraphView() {
   nodeByIdRef.current = nodeById;
   prioritizedNodesRef.current = prioritizedNodes;
 
-  // Обновляем только метаданные (название/сниппет/флаг конфликта) in-place, не меняя ссылки graphData
   useEffect(() => {
     let dirty = false;
     for (const fresh of rawTopology.nodesList) {
@@ -496,24 +447,21 @@ export function GraphView() {
     }
   }, [rawTopology.nodesList, requestStaticRepaint]);
 
-  // Настройка силы отталкивания при смене топологии (без вызова d3ReheatSimulation и без сброса камеры)
   useEffect(() => {
     containerRef.current?.setAttribute('data-graph-settled', 'false');
     const fg = fgRef.current;
     if (fg) {
       const count = graphData.nodes.length;
-      const chargeStrength = count > 800 ? -45 : count > 200 ? -90 : -165;
+      const chargeStrength = count > 800 ? -45 : count > 200 ? -90 : -180;
       const charge = fg.d3Force('charge') as { strength?: (s: number) => void } | undefined;
       charge?.strength?.(chargeStrength);
     }
   }, [graphData]);
 
-  // Перерисовываем 1 статичный кадр при смене темы, выделенного узла, поиска или активной вкладки
   useEffect(() => {
     requestStaticRepaint();
-  }, [theme, selectedNodeId, filterText, activeTabPath, requestStaticRepaint]);
+  }, [theme, selectedNodeId, filterText, activeTabPath, showLabels, pinnedIds, lockedIds, requestStaticRepaint]);
 
-  // Замораживаем координаты всех узлов после стабилизации; первичный zoomToFit(0, 60) — СТРОГО ОДИН РАЗ
   const handleEngineStop = useCallback(() => {
     const nodesList = graphDataRef.current.nodes;
     for (let i = 0; i < nodesList.length; i += 1) {
@@ -524,11 +472,12 @@ export function GraphView() {
     containerRef.current?.setAttribute('data-graph-settled', 'true');
     if (!hasInitialFitRef.current) {
       hasInitialFitRef.current = true;
-      fgRef.current?.zoomToFit(0, 60);
+      fgRef.current?.zoomToFit(0, 72);
     }
   }, []);
 
   const handleNodeDrag = useCallback((node: GraphNode) => {
+    if (lockedRef.current[node.id]) return;
     if (typeof node.x === 'number' && Number.isFinite(node.x)) node.fx = node.x;
     if (typeof node.y === 'number' && Number.isFinite(node.y)) node.fy = node.y;
   }, []);
@@ -540,54 +489,44 @@ export function GraphView() {
 
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
 
-  // Загружаем первые 3 строки текста для карточки предпросмотра
   useEffect(() => {
-    if (!selectedNode) {
-      setPreviewLines([]);
-      return;
-    }
-    if (!selectedNode.relPath) {
-      setPreviewLines(['Заметка ещё не создана. Нажмите кнопку ниже, чтобы создать и открыть её.']);
-      return;
-    }
-    if (!isMarkdownPath(selectedNode.relPath)) {
-      setPreviewLines([selectedNode.snippet || 'Документ хранилища']);
-      return;
-    }
-    let cancelled = false;
-    void invoke<string>('read_note', { relPath: selectedNode.relPath })
-      .then((content) => {
-        if (cancelled) return;
-        const lines = extractPreviewLines(content);
-        setPreviewLines(lines.length > 0 ? lines : [selectedNode.snippet || 'Пустая заметка']);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPreviewLines(selectedNode.snippet ? [selectedNode.snippet] : []);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedNode]);
+    setMovingNode(false);
+    setMovePathInput(selectedNode?.relPath ?? '');
+  }, [selectedNode?.id, selectedNode?.relPath]);
 
   const handleZoomIn = useCallback(() => {
     const fg = fgRef.current;
     if (!fg) return;
     playTick();
-    fg.zoom(fg.zoom() * 1.45, 220);
+    fg.zoom(fg.zoom() * 1.4, 220);
   }, []);
 
   const handleZoomOut = useCallback(() => {
     const fg = fgRef.current;
     if (!fg) return;
     playTick();
-    fg.zoom(Math.max(0.15, fg.zoom() / 1.45), 220);
+    fg.zoom(Math.max(0.15, fg.zoom() / 1.4), 220);
   }, []);
 
   const handleFit = useCallback(() => {
     playTick();
-    fgRef.current?.zoomToFit(280, 60);
+    fgRef.current?.zoomToFit(280, 72);
+  }, []);
+
+  const handleShuffleLayout = useCallback(() => {
+    playPop();
+    const nodesList = graphDataRef.current.nodes;
+    for (let i = 0; i < nodesList.length; i += 1) {
+      const n = nodesList[i];
+      if (!lockedRef.current[n.id] && !pinnedRef.current[n.id]) {
+        n.fx = undefined;
+        n.fy = undefined;
+      }
+    }
+    fgRef.current?.d3ReheatSimulation();
+    window.setTimeout(() => {
+      fgRef.current?.zoomToFit(320, 72);
+    }, 350);
   }, []);
 
   const handleHover = useCallback(
@@ -621,6 +560,8 @@ export function GraphView() {
       }
       lastClickRef.current = { id: node.id, at: now };
       playPop();
+      setLegendOpen(false);
+      setSettingsOpen(false);
       selectedRef.current = node.id;
       setSelectedNodeId(node.id);
     },
@@ -632,14 +573,44 @@ export function GraphView() {
       selectedRef.current = null;
       setSelectedNodeId(null);
     }
+    setLegendOpen(false);
+    setSettingsOpen(false);
   }, []);
+
+  const handleCommitMove = async () => {
+    if (!selectedNode?.relPath) return;
+    const next = movePathInput.trim().replace(/^\/+|\/+$/g, '');
+    setMovingNode(false);
+    if (!next || next === selectedNode.relPath) return;
+    const normalized = next.endsWith('.md') ? next : `${next}.md`;
+    try {
+      await renameItem(selectedNode.relPath, normalized);
+      setSelectedNodeId(null);
+      toast.success('Заметка перемещена');
+    } catch (err) {
+      toast.error(`Не удалось переместить: ${String(err)}`);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (!selectedNode?.relPath) return;
+    playTick();
+    try {
+      const title = selectedNode.label;
+      await deleteItem(selectedNode.relPath);
+      setSelectedNodeId(null);
+      toast.success(`Удалено в корзину: ${title}`);
+    } catch (err) {
+      toast.error(`Не удалось удалить: ${String(err)}`);
+    }
+  };
 
   const linkWidthAccessor = useCallback((link: GraphLink) => {
     const focusId = hoveredRef.current ?? selectedRef.current;
-    if (!focusId) return 0.9;
+    if (!focusId) return 0.85;
     const s = getEndpointId(link.source);
     const t = getEndpointId(link.target);
-    return s === focusId || t === focusId ? 1.8 : 0.5;
+    return s === focusId || t === focusId ? 1.35 : 0.5;
   }, []);
 
   const linkColorAccessor = useCallback((link: GraphLink) => {
@@ -651,13 +622,9 @@ export function GraphView() {
 
     if (focusId) {
       if (s === focusId || t === focusId) {
-        const focusNode = nodeByIdRef.current.get(focusId);
-        const color = focusNode?.exists
-          ? getFolderColor(focusNode.folder, pal.isDark)
-          : pal.accentBlue;
-        return hexToRgba(color, pal.isDark ? 0.72 : 0.62);
+        return pal.isDark ? 'rgba(255, 255, 255, 0.38)' : 'rgba(22, 24, 29, 0.36)';
       }
-      return pal.isDark ? 'rgba(196, 199, 197, 0.05)' : 'rgba(68, 71, 70, 0.05)';
+      return pal.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(22, 24, 29, 0.05)';
     }
 
     if (q) {
@@ -668,17 +635,17 @@ export function GraphView() {
         (dstNode?.label.toLowerCase().includes(q) ?? false);
       return match
         ? pal.isDark
-          ? 'rgba(168, 199, 250, 0.35)'
-          : 'rgba(11, 87, 208, 0.32)'
+          ? 'rgba(255, 255, 255, 0.34)'
+          : 'rgba(22, 24, 29, 0.30)'
         : pal.isDark
-        ? 'rgba(196, 199, 197, 0.04)'
-        : 'rgba(68, 71, 70, 0.04)';
+        ? 'rgba(255, 255, 255, 0.04)'
+        : 'rgba(22, 24, 29, 0.04)';
     }
 
-    return pal.isDark ? 'rgba(196, 199, 197, 0.14)' : 'rgba(68, 71, 70, 0.14)';
+    return pal.isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(22, 24, 29, 0.14)';
   }, []);
 
-  // Отрисовка только точек узлов (0 анимаций по времени, только чтение refs)
+  // Мягкие матовые серебристо-белые сферы с нежным радиальным свечением
   const renderNodeObject = useCallback(
     (node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const x = node.x ?? 0;
@@ -692,46 +659,96 @@ export function GraphView() {
         : false;
       const isSearchMatch = q ? node.label.toLowerCase().includes(q) : false;
       const isActiveTab = node.relPath !== null && node.relPath === activeTabPathRef.current;
+      const isPinned = Boolean(pinnedRef.current[node.id] || lockedRef.current[node.id]);
       const isDimmed =
         (Boolean(focusId) && !isFocused && !isNeighbor) ||
         (Boolean(q) && !isSearchMatch && !isFocused);
 
-      const nodeColor = node.isConflict
-        ? '#F59E0B'
-        : node.exists
-        ? getFolderColor(node.folder, pal.isDark)
-        : pal.textMuted;
-
-      const baseRadius = Math.min(8.5, 3.2 + Math.sqrt(node.degree) * 1.35);
-      const radius = isFocused || isSearchMatch ? baseRadius * 1.25 : baseRadius;
+      const baseRadius = Math.min(7.8, 3.6 + Math.sqrt(node.degree) * 1.15);
+      const isHighlighted = isFocused || isActiveTab || isSearchMatch;
+      const radius = isHighlighted ? baseRadius * 1.28 : baseRadius;
 
       ctx.save();
       if (isDimmed) {
-        ctx.globalAlpha = 0.14;
+        ctx.globalAlpha = 0.20;
       }
 
-      if (isFocused || isActiveTab || isSearchMatch) {
-        const glowRadius = radius * 2.5;
-        const grad = ctx.createRadialGradient(x, y, radius * 0.4, x, y, glowRadius);
-        grad.addColorStop(0, hexToRgba(nodeColor, pal.isDark ? 0.34 : 0.24));
-        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.beginPath();
-        ctx.arc(x, y, glowRadius, 0, Math.PI * 2, false);
-        ctx.fillStyle = grad;
-        ctx.fill();
+      // Нежное радиальное свечение вокруг каждой сферы (ярче для активного узла)
+      const glowRadius = radius * (isHighlighted ? 3.2 : 2.3);
+      const halo = ctx.createRadialGradient(x, y, radius * 0.35, x, y, glowRadius);
+      if (pal.isDark) {
+        halo.addColorStop(
+          0,
+          node.isConflict
+            ? 'rgba(245, 194, 107, 0.34)'
+            : isHighlighted
+            ? 'rgba(242, 244, 248, 0.42)'
+            : 'rgba(220, 226, 238, 0.18)'
+        );
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else {
+        halo.addColorStop(
+          0,
+          isHighlighted ? 'rgba(76, 93, 138, 0.28)' : 'rgba(76, 93, 138, 0.12)'
+        );
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, glowRadius, 0, Math.PI * 2, false);
+      ctx.fillStyle = halo;
+      ctx.fill();
+
+      // Объёмная матовая серебристо-белая сфера
+      const sphereGrad = ctx.createRadialGradient(
+        x - radius * 0.32,
+        y - radius * 0.32,
+        radius * 0.12,
+        x,
+        y,
+        radius
+      );
+      if (pal.isDark) {
+        if (node.isConflict) {
+          sphereGrad.addColorStop(0, '#FDE6B6');
+          sphereGrad.addColorStop(1, '#C49A52');
+        } else if (!node.exists) {
+          sphereGrad.addColorStop(0, 'rgba(180, 186, 198, 0.55)');
+          sphereGrad.addColorStop(1, 'rgba(110, 116, 128, 0.35)');
+        } else if (isHighlighted) {
+          sphereGrad.addColorStop(0, '#FFFFFF');
+          sphereGrad.addColorStop(0.65, '#DCE2EE');
+          sphereGrad.addColorStop(1, '#9EA7BA');
+        } else {
+          sphereGrad.addColorStop(0, '#E8ECF4');
+          sphereGrad.addColorStop(0.6, '#B8C0CE');
+          sphereGrad.addColorStop(1, '#788092');
+        }
+      } else {
+        if (!node.exists) {
+          sphereGrad.addColorStop(0, 'rgba(148, 163, 184, 0.55)');
+          sphereGrad.addColorStop(1, 'rgba(100, 116, 139, 0.35)');
+        } else if (isHighlighted) {
+          sphereGrad.addColorStop(0, '#6B7EA8');
+          sphereGrad.addColorStop(1, '#2D3A58');
+        } else {
+          sphereGrad.addColorStop(0, '#8A95A8');
+          sphereGrad.addColorStop(1, '#4B5565');
+        }
       }
 
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2, false);
-      ctx.fillStyle = nodeColor;
-      if (!isFocused && !isNeighbor && !isActiveTab && !isSearchMatch && !isDimmed) {
-        ctx.globalAlpha = node.exists ? 0.85 : 0.4;
-      }
+      ctx.fillStyle = sphereGrad;
       ctx.fill();
 
-      if (isFocused || isSearchMatch) {
-        ctx.lineWidth = 1.4 / Math.max(globalScale, 0.7);
-        ctx.strokeStyle = pal.isDark ? '#FFFFFF' : '#1F1F1F';
+      // Тончайший specular-контур на активном или закреплённом узле
+      if (isHighlighted || isPinned) {
+        ctx.lineWidth = (isHighlighted ? 1.25 : 0.9) / Math.max(globalScale, 0.7);
+        ctx.strokeStyle = pal.isDark
+          ? isHighlighted
+            ? 'rgba(255, 255, 255, 0.85)'
+            : 'rgba(255, 255, 255, 0.45)'
+          : 'rgba(22, 24, 29, 0.55)';
         ctx.stroke();
       }
 
@@ -740,27 +757,25 @@ export function GraphView() {
     []
   );
 
-  // Умный LOD подписей + collision culling без перекрытия текста
+  // Чистые подписи под узлами без рамок + collision culling
   const renderLabelsPost = useCallback((ctx: CanvasRenderingContext2D, globalScale: number) => {
+    if (!showLabelsRef.current) return;
     const pal = themeColorsRef.current;
     const focusId = hoveredRef.current ?? selectedRef.current;
     const q = searchRef.current;
     const neighbors = focusId ? neighborMapRef.current.get(focusId) : undefined;
-    const showGeneral = globalScale >= LOD_LABEL_MIN_SCALE;
+    const totalNodes = prioritizedNodesRef.current.length;
+    const minScale = totalNodes <= 80 ? 0.35 : 1.15;
+    const fullScale = totalNodes <= 80 ? 0.75 : 2.0;
+    const showGeneral = globalScale >= minScale;
 
     if (!showGeneral && !focusId && !q) return;
 
     const lodAlpha = showGeneral
-      ? Math.min(
-          1,
-          Math.max(
-            0,
-            (globalScale - LOD_LABEL_MIN_SCALE) / (LOD_LABEL_FULL_SCALE - LOD_LABEL_MIN_SCALE)
-          )
-        )
+      ? Math.min(1, Math.max(0, (globalScale - minScale) / Math.max(0.1, fullScale - minScale)))
       : 0;
 
-    const worldFontSize = Math.min(13 / globalScale, 6);
+    const worldFontSize = Math.min(11.5 / globalScale, 5.4);
     const padWorld = LABEL_PAD_PX / globalScale;
     const placedBoxes: BBox[] = [];
 
@@ -768,14 +783,14 @@ export function GraphView() {
       if (alpha <= 0.02 || node.x === undefined || node.y === undefined) return;
       const x = node.x;
       const y = node.y;
-      const baseRadius = Math.min(8.5, 3.2 + Math.sqrt(node.degree) * 1.35);
-      const radius = emphasize ? baseRadius * 1.25 : baseRadius;
+      const baseRadius = Math.min(7.8, 3.6 + Math.sqrt(node.degree) * 1.15);
+      const radius = emphasize ? baseRadius * 1.28 : baseRadius;
 
-      ctx.font = `${emphasize ? '600 ' : '500 '}${worldFontSize}px "Plus Jakarta Sans", "Segoe UI Variable", sans-serif`;
+      ctx.font = `${emphasize ? '600 ' : '400 '}${worldFontSize}px "Plus Jakarta Sans", "Segoe UI Variable", sans-serif`;
       const text = node.shortLabel;
       const textWidth = ctx.measureText(text).width;
       const textHeight = worldFontSize * 1.25;
-      const labelTop = y + radius + 3 / globalScale;
+      const labelTop = y + radius + 4 / globalScale;
 
       const box: BBox = {
         minX: x - textWidth / 2 - padWorld,
@@ -793,18 +808,11 @@ export function GraphView() {
       ctx.globalAlpha = alpha;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = emphasize
-        ? node.exists
-          ? getFolderColor(node.folder, pal.isDark)
-          : pal.accentBlue
-        : !node.exists
-        ? pal.textMuted
-        : pal.textPrimary;
+      ctx.fillStyle = !node.exists ? pal.textMuted : pal.textPrimary;
       ctx.fillText(text, x, labelTop);
       ctx.restore();
     };
 
-    // Приоритет 1: узел под курсором / выбранный узел и его ближайшие соседи
     if (focusId) {
       const focusNode = nodeByIdRef.current.get(focusId);
       if (focusNode) {
@@ -823,7 +831,6 @@ export function GraphView() {
       }
     }
 
-    // Приоритет 2: совпадения поиска (без перезапуска графа)
     if (q) {
       const list = prioritizedNodesRef.current;
       for (let i = 0; i < list.length; i += 1) {
@@ -835,38 +842,20 @@ export function GraphView() {
       }
     }
 
-    // Приоритет 3: остальные узлы при приближении globalScale >= 1.35
     if (showGeneral && lodAlpha > 0.02) {
       const list = prioritizedNodesRef.current;
       for (let i = 0; i < list.length; i += 1) {
         const n = list[i];
         if (n.id === focusId) continue;
         if (neighbors?.has(n.id)) continue;
-        const dimFactor = focusId || q ? 0.25 : 0.88;
+        const dimFactor = focusId || q ? 0.25 : 0.85;
         drawCandidate(n, lodAlpha * dimFactor, false);
       }
     }
   }, []);
 
-  const matchedCount = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    if (!q) return null;
-    let c = 0;
-    for (const n of graphData.nodes) {
-      if (n.label.toLowerCase().includes(q)) c += 1;
-    }
-    return c;
-  }, [filterText, graphData.nodes]);
-
-  const selectedNeighbors = useMemo(() => {
-    if (!selectedNode) return [];
-    const ids = neighborMap.get(selectedNode.id);
-    if (!ids) return [];
-    return Array.from(ids)
-      .map((id) => nodeById.get(id))
-      .filter((n): n is GraphNode => Boolean(n))
-      .slice(0, 8);
-  }, [selectedNode, neighborMap, nodeById]);
+  const isSelectedPinned = selectedNode ? Boolean(pinnedIds[selectedNode.id]) : false;
+  const isSelectedLocked = selectedNode ? Boolean(lockedIds[selectedNode.id]) : false;
 
   return (
     <div
@@ -874,44 +863,44 @@ export function GraphView() {
       data-graph-nodes={graphData.nodes.length}
       data-graph-links={graphData.links.length}
       data-graph-settled="false"
-      className="relative h-full w-full touch-none overflow-hidden bg-canvas"
+      className="relative h-full w-full touch-none overflow-hidden bg-transparent"
     >
-      {/* Парящая pill-панель управления графом */}
-      <div className="absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center gap-1.5 rounded-[22px] bg-surface/95 px-3 py-2 text-[12.5px] shadow-float sm:left-4 sm:right-auto sm:top-4 sm:max-w-[calc(100%-32px)] sm:gap-2 sm:px-3.5 lg:rounded-full">
-        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-elevated px-3 py-1 sm:flex-none">
-          <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+      {/* Опциональная тонкая сетка (переключается из Lines & Grids / настроек) */}
+      {showGrid && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              theme === 'dark'
+                ? 'linear-gradient(to right, rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.045) 1px, transparent 1px)'
+                : 'linear-gradient(to right, rgba(15,23,42,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(15,23,42,0.055) 1px, transparent 1px)',
+            backgroundSize: '36px 36px',
+          }}
+        />
+      )}
+
+      {/* Плавающая единая стеклянная капсула управления под шапкой */}
+      <div className="glass-card absolute left-3 right-3 top-2.5 z-10 flex items-center gap-1.5 rounded-full px-2.5 py-1.5 sm:left-4 sm:right-4 sm:mx-auto sm:max-w-[560px]">
+        <div className="flex min-w-0 flex-1 items-center gap-2 pl-1.5">
+          <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" strokeWidth={1.6} />
           <input
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Поиск узлов…"
-            className="w-full bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-3 sm:w-32 sm:text-[12.5px]"
+            placeholder="Поиск узлов..."
+            className="w-full bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-3"
           />
           {filterText && (
             <button
               type="button"
               aria-label="Очистить поиск"
               onClick={() => setFilterText('')}
-              className="text-fg-3 hover:text-fg"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-fg-3 hover:text-fg"
             >
-              <X className="h-3 w-3" />
+              <X className="h-3 w-3" strokeWidth={1.6} />
             </button>
           )}
         </div>
-
-        <label className="hidden cursor-pointer select-none items-center gap-2 rounded-full px-2.5 py-1 text-fg-2 hover:bg-elevated hover:text-fg sm:flex">
-          <input
-            type="checkbox"
-            checked={showOrphans}
-            onChange={(e) => {
-              playTick();
-              setShowOrphans(e.target.checked);
-            }}
-            className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
-          />
-          <span>Изолированные</span>
-        </label>
-
-        <div className="hidden h-4 w-px bg-line sm:block" />
 
         <div className="flex shrink-0 items-center gap-1">
           <button
@@ -919,160 +908,389 @@ export function GraphView() {
             onClick={handleZoomOut}
             aria-label="Уменьшить масштаб"
             title="Уменьшить"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-elevated text-fg-2 hover:bg-active hover:text-fg active:scale-90 sm:h-7 sm:w-7"
+            className="glass-pill flex h-7 w-7 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-white/[0.12] hover:text-fg active:scale-90"
           >
-            <Minus className="h-3.5 w-3.5" />
+            <Minus className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
+
           <button
             type="button"
             onClick={handleZoomIn}
             aria-label="Увеличить масштаб"
             title="Увеличить"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-elevated text-fg-2 hover:bg-active hover:text-fg active:scale-90 sm:h-7 sm:w-7"
+            className="glass-pill flex h-7 w-7 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-white/[0.12] hover:text-fg active:scale-90"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.6} />
           </button>
+
           <button
             type="button"
             onClick={handleFit}
             title="Вписать граф в экран"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-pill px-3 text-[12px] font-medium text-pill-fg hover:brightness-110 active:scale-95 sm:h-7"
+            className="glass-pill inline-flex h-7 items-center gap-1 rounded-full bg-white/[0.09] px-3 text-[11.5px] font-medium text-fg transition-[background-color,transform] duration-150 hover:bg-white/[0.14] active:scale-[0.97]"
           >
-            <Maximize2 className="h-3 w-3" />
-            Вписать
+            <ArrowUpRight className="h-3 w-3 text-fg-2" strokeWidth={1.6} />
+            <span>Вписать</span>
           </button>
         </div>
-
-        <span className="hidden pl-1 font-mono text-[11.5px] text-fg-3 sm:inline">
-          {matchedCount !== null
-            ? `Найдено: ${matchedCount} из ${graphData.nodes.length}`
-            : `Точек: ${graphData.nodes.length} · Связей: ${graphData.links.length}`}
-        </span>
       </div>
 
-      {/* Легенда папок внизу слева */}
-      {folderLegend.length > 0 && (
-        <div className="pointer-events-none absolute bottom-4 left-4 z-10 hidden flex-wrap items-center gap-3 rounded-full bg-surface/90 px-3.5 py-1.5 text-[11.5px] text-fg-2 shadow-float sm:flex">
-          {folderLegend.map((folder) => (
-            <span key={folder || '__root__'} className="inline-flex items-center gap-1.5">
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: getFolderColor(folder, themeColors.isDark) }}
-              />
-              <span>{folder || 'Корень'}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Карточка предпросмотра при тапе/клике на узел (на мобильном — Bottom Sheet) */}
+      {/* Всплывающее стеклянное контекстное меню узла (Popover) */}
       <AnimatePresence>
         {selectedNode && (
           <motion.div
             key={selectedNode.id}
-            variants={isMobile ? undefined : MODAL_VARIANTS}
-            initial={isMobile ? { y: '100%', opacity: 0.9 } : 'hidden'}
-            animate={isMobile ? { y: 0, opacity: 1 } : 'visible'}
-            exit={isMobile ? { y: '100%', opacity: 0.9 } : 'exit'}
-            transition={isMobile ? { duration: 0.24, ease: M3_EMPHASIZED_EASE } : undefined}
+            variants={MODAL_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
             role="dialog"
-            aria-label="Предпросмотр заметки"
-            style={
-              isMobile
-                ? { paddingBottom: 'max(env(safe-area-inset-bottom), 16px)' }
-                : undefined
-            }
-            className={
-              isMobile
-                ? 'absolute inset-x-0 bottom-0 z-20 max-h-[65%] overflow-y-auto rounded-t-[24px] border-t border-line bg-elevated px-5 pt-2.5 shadow-modal'
-                : 'absolute right-4 top-[74px] z-20 w-[316px] rounded-[22px] border border-line bg-elevated/95 p-5 shadow-modal'
-            }
+            aria-label={`Действия для узла ${selectedNode.label}`}
+            className="glass-popover absolute right-3 top-1/2 z-20 w-[224px] -translate-y-1/2 overflow-hidden rounded-[18px] sm:right-5"
           >
-            {isMobile && (
-              <div className="mb-2.5 flex justify-center">
-                <div className="h-1 w-10 rounded-full bg-fg-3/40" />
-              </div>
-            )}
-            <div className="flex items-start justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[11.5px] font-medium text-fg-2">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: selectedNode.exists
-                      ? getFolderColor(selectedNode.folder, themeColors.isDark)
-                      : themeColors.textMuted,
-                  }}
-                />
-                <Folder className="h-3 w-3 text-fg-3" />
-                <span>
-                  {selectedNode.folder || (selectedNode.exists ? 'Корень' : 'Новая заметка')}
-                </span>
-              </div>
+            {/* Верхний ряд быстрых иконок: Предпросмотр/Глаз, Пин, Замок */}
+            <div className="grid grid-cols-3 border-b border-line px-1 py-1.5">
               <button
                 type="button"
-                aria-label="Закрыть предпросмотр"
-                onClick={() => setSelectedNodeId(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-fg-3 hover:bg-active hover:text-fg sm:h-7 sm:w-7"
+                title={selectedNode.exists ? 'Открыть заметку' : 'Создать и открыть'}
+                aria-label="Открыть заметку"
+                onClick={() => openNodeInEditor(selectedNode)}
+                className="flex h-9 items-center justify-center rounded-[12px] text-fg-2 transition-colors hover:bg-white/[0.08] hover:text-fg active:scale-90"
               >
-                <X className="h-4 w-4" />
+                <Eye className="h-[17px] w-[17px]" strokeWidth={1.6} />
+              </button>
+
+              <button
+                type="button"
+                title={isSelectedPinned ? 'Открепить узел' : 'Закрепить узел'}
+                aria-label="Закрепить узел"
+                onClick={() => {
+                  playTick();
+                  setPinnedIds((prev) => ({ ...prev, [selectedNode.id]: !prev[selectedNode.id] }));
+                }}
+                className={`flex h-9 items-center justify-center rounded-[12px] transition-colors active:scale-90 ${
+                  isSelectedPinned
+                    ? 'bg-white/[0.12] text-fg'
+                    : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
+                }`}
+              >
+                <Pin className="h-[16px] w-[16px]" strokeWidth={1.6} />
+              </button>
+
+              <button
+                type="button"
+                title={isSelectedLocked ? 'Разблокировать позицию' : 'Зафиксировать позицию'}
+                aria-label="Зафиксировать позицию"
+                onClick={() => {
+                  playTick();
+                  setLockedIds((prev) => ({ ...prev, [selectedNode.id]: !prev[selectedNode.id] }));
+                }}
+                className={`flex h-9 items-center justify-center rounded-[12px] transition-colors active:scale-90 ${
+                  isSelectedLocked
+                    ? 'bg-white/[0.12] text-fg'
+                    : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
+                }`}
+              >
+                {isSelectedLocked ? (
+                  <Lock className="h-[16px] w-[16px]" strokeWidth={1.6} />
+                ) : (
+                  <Unlock className="h-[16px] w-[16px]" strokeWidth={1.6} />
+                )}
               </button>
             </div>
 
-            <h3 className="mt-2.5 text-[17px] font-semibold leading-snug tracking-tight text-fg sm:mt-3">
-              {selectedNode.label}
-            </h3>
-
-            <div className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-fg-2 sm:mt-2.5">
-              {previewLines.slice(0, 3).map((line, i) => (
-                <p key={i} className="line-clamp-2">
-                  {line}
-                </p>
-              ))}
+            {/* Название выбранного узла (компактная подпись) */}
+            <div className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-2">
+              <span className="truncate text-[12px] font-medium text-fg">{selectedNode.label}</span>
+              <button
+                type="button"
+                aria-label="Закрыть меню"
+                onClick={() => setSelectedNodeId(null)}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-fg-3 hover:text-fg"
+              >
+                <X className="h-3 w-3" strokeWidth={1.6} />
+              </button>
             </div>
 
-            {selectedNeighbors.length > 0 && (
-              <div className="mt-3.5 sm:mt-4">
-                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-3">
-                  <Link2 className="h-3 w-3" />
-                  Связи · {selectedNeighbors.length}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {selectedNeighbors.map((neighbor) => (
-                    <button
-                      key={neighbor.id}
-                      type="button"
-                      onClick={() => {
-                        playTick();
-                        setSelectedNodeId(neighbor.id);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[11.5px] text-fg-2 hover:bg-active hover:text-fg"
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{
-                          backgroundColor: neighbor.exists
-                            ? getFolderColor(neighbor.folder, themeColors.isDark)
-                            : themeColors.textMuted,
-                        }}
-                      />
-                      <span className="max-w-[120px] truncate">{neighbor.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Список пунктов с иконками и чистыми отступами */}
+            <div className="py-1">
+              <button
+                type="button"
+                title="Найти упоминания заметки"
+                onClick={() => {
+                  playPop();
+                  window.dispatchEvent(
+                    new CustomEvent<string>('localnotes:search', { detail: selectedNode.label })
+                  );
+                  setQuickSwitcherOpen(true);
+                }}
+                className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-fg-2 transition-colors hover:bg-white/[0.08] hover:text-fg"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Search className="h-4 w-4 text-fg-3" strokeWidth={1.6} />
+                  <span>Find in Note</span>
+                </span>
+                <Search className="h-3.5 w-3.5 text-fg-3/60" strokeWidth={1.6} />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => openNodeInEditor(selectedNode)}
-              className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-pill px-4 text-[14px] font-medium text-pill-fg outline-none hover:brightness-110 active:scale-[0.98] sm:h-10 sm:text-[13.5px]"
-            >
-              <span>{selectedNode.exists ? 'Открыть' : 'Создать и открыть'}</span>
-              <ArrowUpRight className="h-4 w-4" />
-            </button>
+              {movingNode && selectedNode.relPath ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleCommitMove();
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2"
+                >
+                  <input
+                    autoFocus
+                    value={movePathInput}
+                    onChange={(e) => setMovePathInput(e.target.value)}
+                    placeholder="Папка/Заметка.md"
+                    className="h-7 min-w-0 flex-1 rounded-full border border-line bg-black/25 px-2.5 text-[12px] text-fg outline-none focus:border-white/30"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Сохранить путь"
+                    className="glass-pill flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg"
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!selectedNode.relPath}
+                  title="Переместить или переименовать заметку"
+                  onClick={() => {
+                    playTick();
+                    setMovingNode(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-fg-2 transition-colors hover:bg-white/[0.08] hover:text-fg disabled:opacity-40"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <FolderInput className="h-4 w-4 text-fg-3" strokeWidth={1.6} />
+                    <span>Move Note</span>
+                  </span>
+                  <FolderInput className="h-3.5 w-3.5 text-fg-3/60" strokeWidth={1.6} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                title="Переключить сетку на холсте"
+                onClick={() => {
+                  playTick();
+                  setShowGrid((v) => !v);
+                }}
+                className={`flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-[13px] transition-colors hover:bg-white/[0.08] ${
+                  showGrid ? 'text-fg' : 'text-fg-2 hover:text-fg'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Grid2x2 className="h-4 w-4 text-fg-3" strokeWidth={1.6} />
+                  <span>Lines &amp; Grids</span>
+                </span>
+                <Grid2x2
+                  className={`h-3.5 w-3.5 ${showGrid ? 'text-fg' : 'text-fg-3/60'}`}
+                  strokeWidth={1.6}
+                />
+              </button>
+            </div>
+
+            {/* Разделитель + Delete */}
+            <div className="border-t border-line py-1">
+              <button
+                type="button"
+                disabled={!selectedNode.relPath}
+                title="Удалить заметку в корзину"
+                onClick={() => void handleDeleteSelected()}
+                className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-fg-2 transition-colors hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Trash2 className="h-4 w-4" strokeWidth={1.6} />
+                  <span>Delete</span>
+                </span>
+                <Trash2 className="h-3.5 w-3.5 opacity-60" strokeWidth={1.6} />
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Всплывающий список / легенда (кнопка слева внизу) */}
+      <AnimatePresence>
+        {legendOpen && (
+          <motion.div
+            key="graph-legend-popover"
+            initial={{ opacity: 0, y: 10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
+            className="glass-popover absolute bottom-14 left-3 z-20 max-h-[260px] w-[230px] overflow-y-auto rounded-[18px] p-3"
+          >
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-3">
+                Узлы · {graphData.nodes.length}
+              </span>
+              <span className="font-mono text-[10.5px] text-fg-3">
+                Связей: {graphData.links.length}
+              </span>
+            </div>
+            {folderLegend.length > 0 && (
+              <div className="mb-2.5 flex flex-wrap gap-1 px-1">
+                {folderLegend.map((f) => (
+                  <span
+                    key={f || '__root__'}
+                    className="glass-pill rounded-full px-2 py-0.5 text-[10.5px] text-fg-2"
+                  >
+                    {f || 'Корень'}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {prioritizedNodes.slice(0, 24).map((node) => (
+                <button
+                  key={node.id}
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    setSelectedNodeId(node.id);
+                    setLegendOpen(false);
+                    if (typeof node.x === 'number' && typeof node.y === 'number') {
+                      fgRef.current?.centerAt(node.x, node.y, 350);
+                    }
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[12px] text-fg-2 transition-colors hover:bg-white/[0.08] hover:text-fg"
+                >
+                  <span className="truncate">{node.label}</span>
+                  <span className="shrink-0 font-mono text-[10.5px] text-fg-3">{node.degree}</span>
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Всплывающие настройки графа (кнопка справа внизу) */}
+      <AnimatePresence>
+        {settingsOpen && (
+          <motion.div
+            key="graph-settings-popover"
+            initial={{ opacity: 0, y: 10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
+            className="glass-popover absolute bottom-14 right-3 z-20 w-[220px] rounded-[18px] p-3"
+          >
+            <div className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-fg-3">
+              Настройки графа
+            </div>
+            <div className="space-y-1 text-[12.5px]">
+              <label className="flex cursor-pointer items-center justify-between rounded-[10px] px-2 py-1.5 text-fg-2 hover:bg-white/[0.06] hover:text-fg">
+                <span>Изолированные узлы</span>
+                <input
+                  type="checkbox"
+                  checked={showOrphans}
+                  onChange={(e) => {
+                    playTick();
+                    setShowOrphans(e.target.checked);
+                  }}
+                  className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded-[10px] px-2 py-1.5 text-fg-2 hover:bg-white/[0.06] hover:text-fg">
+                <span>Подписи узлов</span>
+                <input
+                  type="checkbox"
+                  checked={showLabels}
+                  onChange={(e) => {
+                    playTick();
+                    setShowLabels(e.target.checked);
+                  }}
+                  className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded-[10px] px-2 py-1.5 text-fg-2 hover:bg-white/[0.06] hover:text-fg">
+                <span>Сетка холста</span>
+                <input
+                  type="checkbox"
+                  checked={showGrid}
+                  onChange={(e) => {
+                    playTick();
+                    setShowGrid(e.target.checked);
+                  }}
+                  className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
+                />
+              </label>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Нижняя панель инструментов графа (над статус-баром) */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-center justify-between sm:inset-x-4">
+        {/* Слева: круглая стеклянная кнопка списка/легенды */}
+        <button
+          type="button"
+          aria-label="Список узлов и легенда"
+          title="Список узлов и легенда"
+          onClick={() => {
+            playTick();
+            setSettingsOpen(false);
+            setLegendOpen((v) => !v);
+          }}
+          className={`glass-card pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full outline-none transition-[background-color,color,transform] duration-150 active:scale-90 ${
+            legendOpen ? 'bg-white/[0.14] text-fg' : 'text-fg-2 hover:text-fg'
+          }`}
+        >
+          <List className="h-[17px] w-[17px]" strokeWidth={1.6} />
+        </button>
+
+        {/* Справа: компактная стеклянная капсула с 3 иконками (фильтр, перемешать, настройки) */}
+        <div className="glass-card pointer-events-auto flex h-9 items-center gap-0.5 rounded-full px-1">
+          <button
+            type="button"
+            aria-label={showOrphans ? 'Скрыть изолированные узлы' : 'Показать все узлы'}
+            title={showOrphans ? 'Скрыть изолированные узлы' : 'Показать все узлы'}
+            onClick={() => {
+              playTick();
+              setShowOrphans((v) => !v);
+            }}
+            className={`flex h-7 w-8 items-center justify-center rounded-full transition-colors active:scale-90 ${
+              !showOrphans ? 'bg-white/[0.14] text-fg' : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
+            }`}
+          >
+            <Filter className="h-[15px] w-[15px]" strokeWidth={1.6} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Перестроить граф"
+            title="Перестроить граф"
+            onClick={handleShuffleLayout}
+            className="flex h-7 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-white/[0.08] hover:text-fg active:scale-90"
+          >
+            <Shuffle className="h-[15px] w-[15px]" strokeWidth={1.6} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Настройки графа"
+            title="Настройки графа"
+            onClick={() => {
+              playTick();
+              setLegendOpen(false);
+              setSettingsOpen((v) => !v);
+            }}
+            className={`flex h-7 w-8 items-center justify-center rounded-full transition-colors active:scale-90 ${
+              settingsOpen ? 'bg-white/[0.14] text-fg' : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
+            }`}
+          >
+            <SlidersHorizontal className="h-[15px] w-[15px]" strokeWidth={1.6} />
+          </button>
+        </div>
+      </div>
 
       {size && (
         <MemoizedForceGraph

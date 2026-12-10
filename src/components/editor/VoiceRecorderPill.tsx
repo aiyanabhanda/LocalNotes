@@ -311,7 +311,7 @@ export function VoiceRecorderPill({
           role="region"
           aria-label="Запись голосового сообщения"
           style={{ bottom: 'max(calc(env(safe-area-inset-bottom) + 14px), 54px)' }}
-          className="fixed left-1/2 z-50 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-elevated/95 px-3 py-2 shadow-modal backdrop-blur-md sm:gap-2.5 sm:px-3.5"
+          className="glass-popover fixed left-1/2 z-50 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-full px-3 py-2 sm:gap-2.5 sm:px-3.5"
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-500/20 text-rose-400">
             <Mic className="h-4 w-4" />

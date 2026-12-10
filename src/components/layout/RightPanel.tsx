@@ -260,7 +260,7 @@ export function RightPanel() {
                 paddingTop: 'env(safe-area-inset-top)',
                 paddingBottom: 'env(safe-area-inset-bottom)',
               }}
-              className="fixed inset-y-0 right-0 z-50 flex w-[84vw] max-w-[320px] flex-col overflow-hidden rounded-l-[28px] bg-surface shadow-modal"
+              className="glass-popover fixed inset-y-0 right-0 z-50 flex w-[84vw] max-w-[320px] flex-col overflow-hidden rounded-l-[24px] border-r-0"
             >
               <div className="flex h-[56px] shrink-0 items-center justify-between gap-2 px-4">
                 <span className="pl-1 text-[16px] font-semibold tracking-tight text-fg">
@@ -297,7 +297,7 @@ export function RightPanel() {
           animate={{ width: PANEL_WIDTH, opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}
           transition={SPRING_PANEL}
-          className="relative h-full shrink-0 overflow-hidden bg-surface"
+          className="relative h-full shrink-0 overflow-hidden border-l border-line bg-white/[0.03] backdrop-blur-md"
         >
           <div className="h-full overflow-y-auto px-4 pb-6 pt-5" style={{ width: PANEL_WIDTH }}>
             {panelBody}

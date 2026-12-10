@@ -6,8 +6,8 @@ import {
   Menu,
   Moon,
   Network,
+  PanelRight,
   PanelRightClose,
-  PanelRightOpen,
   Search,
   Sun,
   X,
@@ -23,9 +23,9 @@ import { M3_EMPHASIZED_EASE, SPRING_SNAPPY } from '../../styles/motion';
 import { IconButton } from '../ui/Controls';
 
 const MODES: Array<{ id: EditorViewMode; label: string; icon: ReactNode }> = [
-  { id: 'live', label: 'Просмотр', icon: <Eye className="h-4 w-4" /> },
-  { id: 'source', label: 'Исходник', icon: <Code2 className="h-4 w-4" /> },
-  { id: 'graph', label: 'Граф', icon: <Network className="h-4 w-4" /> },
+  { id: 'live', label: 'Просмотр', icon: <Eye className="h-4 w-4" strokeWidth={1.6} /> },
+  { id: 'source', label: 'Исходник', icon: <Code2 className="h-4 w-4" strokeWidth={1.6} /> },
+  { id: 'graph', label: 'Граф', icon: <Network className="h-4 w-4" strokeWidth={1.6} /> },
 ];
 
 export function TabBar() {
@@ -50,16 +50,20 @@ export function TabBar() {
   const isReaderTab = activeTab?.kind === 'pdf' || activeTab?.kind === 'book';
 
   if (isMobile) {
-    const centerTitle =
-      viewMode === 'graph' ? 'Граф связей' : activeTab?.title ?? 'LocalNotes';
+    const centerLabel =
+      viewMode === 'graph'
+        ? 'Граф связей'
+        : activeTab
+        ? 'Поиск заметок...'
+        : 'LocalNotes';
 
     return (
       <header
         style={{ paddingTop: 'env(safe-area-inset-top)' }}
-        className="flex shrink-0 items-center bg-canvas px-2"
+        className="relative z-20 flex shrink-0 items-center bg-transparent px-3"
       >
-        <div className="flex h-[56px] w-full min-w-0 items-center justify-between gap-1.5">
-          {/* Слева: кнопка меню (44x44) */}
+        <div className="flex h-[54px] w-full min-w-0 items-center justify-between gap-2">
+          {/* Слева: минималистичный гамбургер */}
           <button
             type="button"
             aria-label="Открыть дерево файлов"
@@ -67,12 +71,12 @@ export function TabBar() {
               playTick();
               toggleSidebar();
             }}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg-2 outline-none transition-colors hover:bg-surface hover:text-fg active:scale-90"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-fg-2 outline-none transition-colors hover:bg-white/[0.08] hover:text-fg active:scale-90"
           >
-            <Menu className="h-[22px] w-[22px]" />
+            <Menu className="h-[20px] w-[20px]" strokeWidth={1.5} />
           </button>
 
-          {/* По центру: кликабельная капсула названия заметки -> QuickSwitcher */}
+          {/* По центру: вытянутая полупрозрачная капсула поиска */}
           <button
             type="button"
             aria-label="Открыть быстрый поиск заметок"
@@ -80,17 +84,22 @@ export function TabBar() {
               playPop();
               setQuickSwitcherOpen(true);
             }}
-            className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full bg-surface px-3.5 text-[14px] font-medium text-fg outline-none transition-[background-color,transform] duration-150 active:scale-[0.98]"
+            className="glass-pill flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-full px-3.5 text-[13px] font-medium text-fg-2 outline-none transition-[background-color,color,transform] duration-150 hover:text-fg active:scale-[0.98]"
           >
-            <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" />
-            <span className="truncate">{centerTitle}</span>
+            <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" strokeWidth={1.6} />
+            <span className={viewMode === 'graph' || !activeTab ? 'truncate text-fg' : 'truncate text-fg-2'}>
+              {centerLabel}
+            </span>
             {activeTab?.dirty && viewMode !== 'graph' && (
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300/90"
+                title="Есть несохранённые правки"
+              />
             )}
           </button>
 
-          {/* Справа: Граф, Backlinks, Смена темы (44x44 touch targets) */}
-          <div className="flex shrink-0 items-center">
+          {/* Справа: 3 компактные иконки (Граф, Панель/Связи, Тема) */}
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               aria-label={viewMode === 'graph' ? 'Вернуться к редактору' : 'Граф связей'}
@@ -98,13 +107,13 @@ export function TabBar() {
                 playTick();
                 setViewMode(viewMode === 'graph' ? 'live' : 'graph');
               }}
-              className={`flex h-11 w-11 items-center justify-center rounded-full outline-none transition-colors active:scale-90 ${
+              className={`flex h-9 w-9 items-center justify-center rounded-full outline-none transition-[background-color,color,transform] duration-150 active:scale-90 ${
                 viewMode === 'graph'
-                  ? 'bg-pill text-pill-fg'
-                  : 'text-fg-2 hover:bg-surface hover:text-fg'
+                  ? 'border border-[var(--glass-border-strong)] bg-white/[0.12] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                  : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
               }`}
             >
-              <Network className="h-5 w-5" />
+              <Network className="h-[18px] w-[18px]" strokeWidth={1.6} />
             </button>
 
             {!isReaderTab && (
@@ -115,39 +124,39 @@ export function TabBar() {
                   playTick();
                   toggleRightPanel();
                 }}
-                className={`flex h-11 w-11 items-center justify-center rounded-full outline-none transition-colors active:scale-90 ${
+                className={`flex h-9 w-9 items-center justify-center rounded-full outline-none transition-[background-color,color,transform] duration-150 active:scale-90 ${
                   rightPanelOpen
-                    ? 'bg-pill text-pill-fg'
-                    : 'text-fg-2 hover:bg-surface hover:text-fg'
+                    ? 'border border-[var(--glass-border-strong)] bg-white/[0.12] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                    : 'text-fg-2 hover:bg-white/[0.08] hover:text-fg'
                 }`}
               >
                 {rightPanelOpen ? (
-                  <PanelRightClose className="h-5 w-5" />
+                  <PanelRightClose className="h-[18px] w-[18px]" strokeWidth={1.6} />
                 ) : (
-                  <PanelRightOpen className="h-5 w-5" />
+                  <PanelRight className="h-[18px] w-[18px]" strokeWidth={1.6} />
                 )}
               </button>
             )}
 
             <button
               type="button"
-              aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              aria-label={theme === 'dark' ? 'Переключить на светлую тему' : 'Переключить на тёмную тему'}
               onClick={(e) => toggleThemeSmooth(e)}
-              className="flex h-11 w-11 items-center justify-center rounded-full text-fg-2 outline-none transition-colors hover:bg-surface hover:text-fg active:scale-90"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-fg-2 outline-none transition-[background-color,color,transform] duration-150 hover:bg-white/[0.08] hover:text-fg active:scale-90"
             >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
                   key={theme}
-                  initial={{ rotate: -90, opacity: 0, scale: 0.6 }}
+                  initial={{ rotate: -60, opacity: 0, scale: 0.7 }}
                   animate={{ rotate: 0, opacity: 1, scale: 1 }}
-                  exit={{ rotate: 90, opacity: 0, scale: 0.6 }}
-                  transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                  exit={{ rotate: 60, opacity: 0, scale: 0.7 }}
+                  transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
                   className="flex"
                 >
                   {theme === 'dark' ? (
-                    <Sun className="h-5 w-5" />
+                    <Moon className="h-[18px] w-[18px]" strokeWidth={1.6} />
                   ) : (
-                    <Moon className="h-5 w-5" />
+                    <Sun className="h-[18px] w-[18px]" strokeWidth={1.6} />
                   )}
                 </motion.span>
               </AnimatePresence>
@@ -159,9 +168,9 @@ export function TabBar() {
   }
 
   return (
-    <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 overflow-hidden bg-canvas px-4">
+    <header className="relative z-20 flex h-[54px] shrink-0 items-center justify-between gap-2 overflow-hidden bg-transparent px-4">
       {/* Вкладки */}
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1.5">
+      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1.5">
         <AnimatePresence initial={false}>
           {openTabs.map((tab) => {
             const isActive = tab.rel_path === activeTabPath && viewMode !== 'graph';
@@ -169,10 +178,10 @@ export function TabBar() {
               <motion.div
                 key={tab.rel_path}
                 layout
-                initial={{ opacity: 0, scale: 0.88 }}
+                initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.88 }}
-                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
                 onClick={() => {
                   playTick();
                   setActiveTab(tab.rel_path);
@@ -184,21 +193,21 @@ export function TabBar() {
                   }
                 }}
                 title={tab.rel_path}
-                className={`group relative flex h-9 max-w-[220px] shrink-0 cursor-pointer items-center gap-2 rounded-full pl-4 pr-2 text-[13px] font-medium transition-colors duration-150 ${
-                  isActive ? 'text-pill-fg' : 'text-fg-2 hover:bg-surface hover:text-fg'
+                className={`group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer items-center gap-2 rounded-full pl-3.5 pr-2 text-[13px] font-medium transition-colors duration-150 ${
+                  isActive ? 'text-fg' : 'text-fg-2 hover:bg-white/[0.06] hover:text-fg'
                 }`}
               >
                 {isActive && (
                   <motion.div
                     layoutId="active-tab-pill"
                     transition={SPRING_SNAPPY}
-                    className="absolute inset-0 rounded-full bg-pill"
+                    className="glass-pill absolute inset-0 rounded-full bg-white/[0.11]"
                   />
                 )}
                 <span className="relative z-10 truncate">{tab.title}</span>
                 {tab.dirty && (
                   <span
-                    className="relative z-10 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                    className="relative z-10 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300/90"
                     title="Есть несохранённые изменения"
                   />
                 )}
@@ -215,7 +224,7 @@ export function TabBar() {
                       : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'
                   }`}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3 w-3" strokeWidth={1.6} />
                 </button>
               </motion.div>
             );
@@ -225,17 +234,34 @@ export function TabBar() {
 
       {/* Правая группа */}
       <div className="flex shrink-0 items-center gap-1.5">
-        <IconButton
-          label="Быстрый поиск (Ctrl+O)"
+        <button
+          type="button"
           onClick={() => {
             playPop();
             setQuickSwitcherOpen(true);
           }}
+          className="glass-pill hidden h-8 items-center gap-2 rounded-full px-3.5 text-[12.5px] text-fg-2 transition-colors hover:text-fg lg:inline-flex"
         >
-          <Search className="h-[18px] w-[18px]" />
-        </IconButton>
+          <Search className="h-3.5 w-3.5 text-fg-3" strokeWidth={1.6} />
+          <span>Поиск заметок...</span>
+          <kbd className="rounded-full bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+            Ctrl+O
+          </kbd>
+        </button>
 
-        <div className="flex items-center rounded-full bg-surface p-1">
+        <div className="lg:hidden">
+          <IconButton
+            label="Быстрый поиск (Ctrl+O)"
+            onClick={() => {
+              playPop();
+              setQuickSwitcherOpen(true);
+            }}
+          >
+            <Search className="h-[18px] w-[18px]" strokeWidth={1.6} />
+          </IconButton>
+        </div>
+
+        <div className="glass-pill flex items-center rounded-full p-0.5">
           {MODES.filter((mode) => !isReaderTab || mode.id === 'graph').map((mode) => {
             const active = viewMode === mode.id;
             return (
@@ -250,15 +276,15 @@ export function TabBar() {
                     isReaderTab && mode.id === 'graph' && viewMode === 'graph' ? 'live' : mode.id
                   );
                 }}
-                className={`relative flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent/60 ${
-                  active ? 'text-pill-fg' : 'text-fg-2 hover:text-fg'
+                className={`relative flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent/60 ${
+                  active ? 'text-fg' : 'text-fg-2 hover:text-fg'
                 }`}
               >
                 {active && (
                   <motion.div
                     layoutId="view-mode-pill"
                     transition={SPRING_SNAPPY}
-                    className="absolute inset-0 rounded-full bg-pill"
+                    className="absolute inset-0 rounded-full border border-[var(--glass-border-strong)] bg-white/[0.12]"
                   />
                 )}
                 <span className="relative z-10 flex items-center gap-1.5">
@@ -270,7 +296,6 @@ export function TabBar() {
           })}
         </div>
 
-        {/* Режим фокусировки «Дзен / Печатная машинка» — только для Markdown */}
         {!isReaderTab && (
           <IconButton
             label={zenMode ? 'Выйти из режима Дзен' : 'Режим фокусировки (Дзен)'}
@@ -280,7 +305,7 @@ export function TabBar() {
               toggleZenMode();
             }}
           >
-            <Focus className="h-[18px] w-[18px]" />
+            <Focus className="h-[18px] w-[18px]" strokeWidth={1.6} />
           </IconButton>
         )}
 
@@ -291,16 +316,16 @@ export function TabBar() {
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
               key={theme}
-              initial={{ rotate: -90, opacity: 0, scale: 0.6 }}
+              initial={{ rotate: -60, opacity: 0, scale: 0.7 }}
               animate={{ rotate: 0, opacity: 1, scale: 1 }}
-              exit={{ rotate: 90, opacity: 0, scale: 0.6 }}
-              transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+              exit={{ rotate: 60, opacity: 0, scale: 0.7 }}
+              transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
               className="flex"
             >
               {theme === 'dark' ? (
-                <Sun className="h-[18px] w-[18px]" />
+                <Moon className="h-[18px] w-[18px]" strokeWidth={1.6} />
               ) : (
-                <Moon className="h-[18px] w-[18px]" />
+                <Sun className="h-[18px] w-[18px]" strokeWidth={1.6} />
               )}
             </motion.span>
           </AnimatePresence>
@@ -316,9 +341,9 @@ export function TabBar() {
             }}
           >
             {rightPanelOpen ? (
-              <PanelRightClose className="h-[18px] w-[18px]" />
+              <PanelRightClose className="h-[18px] w-[18px]" strokeWidth={1.6} />
             ) : (
-              <PanelRightOpen className="h-[18px] w-[18px]" />
+              <PanelRight className="h-[18px] w-[18px]" strokeWidth={1.6} />
             )}
           </IconButton>
         )}

@@ -46,7 +46,7 @@ function applyThemeClass(theme: ThemeMode) {
     }
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) {
-      meta.content = theme === 'dark' ? '#131314' : '#ffffff';
+      meta.content = theme === 'dark' ? '#181A1F' : '#EEF1F6';
     }
     const nativeBridge = (
       window as Window & { LocalNotesNative?: { setSystemTheme?: (isDark: boolean) => void } }
@@ -184,7 +184,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     state: 'idle',
     message: 'Офлайн / готов к синхронизации',
   },
-  appVersion: '2.0.4',
+  appVersion: '2.0.5',
   updateInfo: null,
   updateChecking: false,
   updateBannerDismissedVersion: null,

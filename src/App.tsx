@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { ArrowRight, FolderOpen, FolderPlus, Moon, Sun, X } from 'lucide-react';
+import { ArrowRight, FileText, FolderOpen, FolderPlus, Moon, Sun, X } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { useIsMobile } from './hooks/useIsMobile';
 import { DEFAULT_ANDROID_VAULT_PATH, isAndroid, listen, pickDirectory } from './lib/ipc';
@@ -18,7 +18,6 @@ import { BookReader } from './components/readers/BookReader';
 import { QuickSwitcher } from './components/modals/QuickSwitcher';
 import { PairingModal } from './components/modals/PairingModal';
 import { UpdateModal } from './components/modals/UpdateModal';
-import { SparkleIcon } from './components/ui/SparkleIcon';
 import { Tooltip } from './components/ui/Controls';
 import { UpdateBanner } from './components/ui/UpdateBanner';
 import { useAppStore } from './store/useAppStore';
@@ -45,19 +44,12 @@ function OnboardingScreen({
 }) {
   return (
     <div
-      className="relative flex h-[100dvh] w-full flex-col items-center justify-center overflow-y-auto overflow-x-hidden bg-canvas px-4 text-fg sm:px-6"
+      className="ambient-canvas relative flex h-[100dvh] w-full flex-col items-center justify-center overflow-y-auto overflow-x-hidden px-4 text-fg sm:px-6"
       style={{
         paddingTop: 'max(env(safe-area-inset-top), 20px)',
         paddingBottom: 'max(env(safe-area-inset-bottom), 20px)',
       }}
     >
-      {/* Рассеянное свечение Gemini на фоне */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-2xl sm:h-[720px] sm:w-[720px]"
-        style={{ background: 'var(--accent-glow)' }}
-      />
-
       {/* Плашка обновления + кнопка смены темы без наложения на любых экранах */}
       <div
         className="pointer-events-none absolute inset-x-0 z-20 flex items-start justify-end gap-2 px-3 sm:px-6"
@@ -72,9 +64,13 @@ function OnboardingScreen({
               type="button"
               aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
               onClick={(e) => toggleThemeSmooth(e)}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-surface text-fg-2 shadow-float outline-none transition-[background-color,color,transform] duration-200 hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90 sm:h-10 sm:w-10"
+              className="glass-pill flex h-10 w-10 items-center justify-center rounded-full text-fg-2 outline-none transition-[background-color,color,transform] duration-200 hover:bg-active hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-90"
             >
-              {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+              {theme === 'dark' ? (
+                <Moon className="h-[18px] w-[18px]" strokeWidth={1.6} />
+              ) : (
+                <Sun className="h-[18px] w-[18px]" strokeWidth={1.6} />
+              )}
             </button>
           </Tooltip>
         </div>
@@ -88,25 +84,25 @@ function OnboardingScreen({
       >
         <motion.div
           variants={FADE_UP}
-          className="mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-surface shadow-float sm:mb-6"
+          className="glass-card mb-5 flex h-16 w-16 items-center justify-center rounded-[20px] sm:mb-6"
         >
-          <SparkleIcon size={28} />
+          <FileText className="h-7 w-7 text-fg-2" strokeWidth={1.5} />
         </motion.div>
 
         <motion.h1
           variants={FADE_UP}
-          className="gradient-text text-[32px] font-bold leading-[1.16] tracking-[-0.03em] sm:text-[48px]"
+          className="text-[30px] font-bold leading-[1.16] tracking-[-0.03em] text-fg sm:text-[42px]"
         >
-          Привет, это LocalNotes
+          LocalNotes
         </motion.h1>
 
         <motion.p
           variants={FADE_UP}
-          className="mt-3.5 max-w-[540px] text-[15px] leading-[1.65] text-fg-2 sm:mt-4 sm:text-[16px]"
+          className="mt-3 max-w-[520px] text-[14.5px] leading-[1.65] text-fg-2 sm:mt-3.5 sm:text-[15.5px]"
         >
           Ваши заметки в чистом Markdown — локально на диске с{' '}
           <span className="whitespace-nowrap">
-            <span className="rounded-full bg-elevated px-2.5 py-0.5 text-[14px] font-medium text-accent sm:text-[14.5px]">
+            <span className="glass-pill rounded-full px-2.5 py-0.5 text-[13.5px] font-medium text-fg">
               P2P-синхронизацией
             </span>,
           </span>{' '}
@@ -116,7 +112,7 @@ function OnboardingScreen({
               {' '}
               Нажмите{' '}
               <span className="whitespace-nowrap">
-                <kbd className="rounded-full bg-elevated px-2 py-0.5 font-mono text-[12.5px] text-fg sm:text-[13px]">
+                <kbd className="glass-pill rounded-full px-2 py-0.5 font-mono text-[12px] text-fg">
                   Ctrl+O
                 </kbd>,
               </span>{' '}
@@ -125,36 +121,37 @@ function OnboardingScreen({
           )}
         </motion.p>
 
-        {/* Две тактильные карточки выбора хранилища */}
+        {/* Две стеклянные карточки выбора хранилища */}
         <motion.div
           variants={FADE_UP}
-          className="mt-7 grid w-full grid-cols-1 gap-3.5 sm:mt-10 sm:grid-cols-2 sm:gap-4"
+          className="mt-7 grid w-full grid-cols-1 gap-3 sm:mt-9 sm:grid-cols-2 sm:gap-3.5"
         >
           {android ? (
             <>
               <motion.button
                 type="button"
                 disabled={loading}
-                whileHover={{ y: -4 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                whileHover={{ y: -3 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
                 onClick={() => {
                   playPop();
                   onPickAndroidFolder();
                 }}
-                className="group flex flex-col justify-between rounded-[24px] border border-accent/35 bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+                className="glass-card-interactive group flex flex-col justify-between rounded-[24px] p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+                style={{ borderColor: 'var(--glass-cta-border)' }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-pill text-pill-fg">
-                    <FolderOpen className="h-5 w-5" />
+                  <span className="glass-cta flex h-11 w-11 items-center justify-center rounded-full">
+                    <FolderOpen className="h-5 w-5" strokeWidth={1.6} />
                   </span>
-                  <ArrowRight className="h-4 w-4 text-accent transition-transform duration-200 group-hover:translate-x-1" />
+                  <ArrowRight className="h-4 w-4 text-fg-2 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-fg" strokeWidth={1.6} />
                 </div>
-                <div className="mt-5 sm:mt-7">
-                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                <div className="mt-5 sm:mt-6">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg">
                     Выбрать папку на устройстве
                   </div>
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-fg-3">
                     Откроет любую папку в памяти телефона (например, Documents или существующее хранилище .md).
                   </p>
                 </div>
@@ -163,26 +160,26 @@ function OnboardingScreen({
               <motion.button
                 type="button"
                 disabled={loading}
-                whileHover={{ y: -4 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                whileHover={{ y: -3 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
                 onClick={() => {
                   playPop();
                   onCreateDefaultAndroidVault();
                 }}
-                className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+                className="glass-card-interactive group flex flex-col justify-between rounded-[24px] p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-elevated text-accent transition-colors duration-200 group-hover:bg-active">
-                    <FolderPlus className="h-5 w-5" />
+                  <span className="glass-pill flex h-11 w-11 items-center justify-center rounded-full text-fg-2">
+                    <FolderPlus className="h-5 w-5" strokeWidth={1.6} />
                   </span>
-                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-fg" strokeWidth={1.6} />
                 </div>
-                <div className="mt-5 sm:mt-7">
-                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                <div className="mt-5 sm:mt-6">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg">
                     Создать стандартное хранилище (LocalNotesVault)
                   </div>
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-fg-3">
                     Быстрый старт в памяти приложения со стартовыми заметками и примером графа связей.
                   </p>
                 </div>
@@ -193,26 +190,27 @@ function OnboardingScreen({
               <motion.button
                 type="button"
                 disabled={loading}
-                whileHover={{ y: -4 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                whileHover={{ y: -3 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
                 onClick={() => {
                   playPop();
                   onSelectDesktop(true);
                 }}
-                className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+                className="glass-card-interactive group flex flex-col justify-between rounded-[24px] p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+                style={{ borderColor: 'var(--glass-cta-border)' }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-pill text-pill-fg">
-                    <FolderPlus className="h-5 w-5" />
+                  <span className="glass-cta flex h-11 w-11 items-center justify-center rounded-full">
+                    <FolderPlus className="h-5 w-5" strokeWidth={1.6} />
                   </span>
-                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+                  <ArrowRight className="h-4 w-4 text-fg-2 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-fg" strokeWidth={1.6} />
                 </div>
-                <div className="mt-5 sm:mt-7">
-                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                <div className="mt-5 sm:mt-6">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg">
                     Создать новое хранилище
                   </div>
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-fg-3">
                     Подготовит стартовые заметки с вики-ссылками, тегами и примером графа связей.
                   </p>
                 </div>
@@ -221,26 +219,26 @@ function OnboardingScreen({
               <motion.button
                 type="button"
                 disabled={loading}
-                whileHover={{ y: -4 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                whileHover={{ y: -3 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ duration: 0.2, ease: M3_EMPHASIZED_EASE }}
                 onClick={() => {
                   playPop();
                   onSelectDesktop(false);
                 }}
-                className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+                className="glass-card-interactive group flex flex-col justify-between rounded-[24px] p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-elevated text-accent transition-colors duration-200 group-hover:bg-active">
-                    <FolderOpen className="h-5 w-5" />
+                  <span className="glass-pill flex h-11 w-11 items-center justify-center rounded-full text-fg-2">
+                    <FolderOpen className="h-5 w-5" strokeWidth={1.6} />
                   </span>
-                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-fg" strokeWidth={1.6} />
                 </div>
-                <div className="mt-5 sm:mt-7">
-                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                <div className="mt-5 sm:mt-6">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg">
                     Открыть папку
                   </div>
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-fg-3">
                     Подключит существующую папку с вашими файлами .md и проиндексирует связи.
                   </p>
                 </div>
@@ -252,7 +250,7 @@ function OnboardingScreen({
         {errorMessage && (
           <motion.div
             variants={FADE_UP}
-            className="mt-6 rounded-[16px] bg-rose-500/15 px-4 py-2.5 text-[13px] text-rose-400"
+            className="mt-6 rounded-[18px] border border-rose-500/25 bg-rose-500/15 px-4 py-2.5 text-[13px] text-rose-300"
           >
             {errorMessage}
           </motion.div>
@@ -552,7 +550,7 @@ export default function App() {
   };
 
   if (!initialized) {
-    return <div className="h-[100dvh] w-full bg-canvas" />;
+    return <div className="ambient-canvas h-[100dvh] w-full" />;
   }
 
   return (
@@ -582,24 +580,24 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3, ease: M3_EMPHASIZED_EASE }}
-            className="flex h-[100dvh] w-full flex-col overflow-hidden bg-canvas text-fg"
+            className="ambient-canvas flex h-[100dvh] w-full flex-col overflow-hidden text-fg"
           >
             {errorMessage && (
-              <div className="flex items-center justify-between bg-rose-500/90 px-4 py-1.5 text-[12.5px] text-white">
+              <div className="flex items-center justify-between border-b border-rose-400/20 bg-rose-500/85 px-4 py-1.5 text-[12.5px] text-white backdrop-blur-md">
                 <span>{errorMessage}</span>
                 <button
                   type="button"
                   onClick={() => setErrorMessage(null)}
                   className="rounded-full p-1 hover:bg-white/15"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" strokeWidth={1.6} />
                 </button>
               </div>
             )}
 
             <div className="flex min-h-0 flex-1 overflow-hidden">
               {!hideChrome && <Sidebar />}
-              <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+              <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
                 {!hideChrome && <UpdateBanner />}
                 {!hideChrome && <TabBar />}
                 <div className="min-h-0 flex-1 overflow-hidden">
@@ -639,11 +637,12 @@ export default function App() {
         theme={theme}
         toastOptions={{
           style: {
-            background: 'var(--bg-surface-elevated)',
+            background: 'var(--glass-elevated)',
             color: 'var(--text-primary)',
-            border: '1px solid var(--border-subtle)',
+            border: '1px solid var(--glass-border-strong)',
             borderRadius: '18px',
-            boxShadow: 'var(--elevation-float)',
+            boxShadow: 'var(--elevation-modal)',
+            backdropFilter: 'blur(24px)',
             fontFamily: 'var(--font-ui)',
           },
         }}

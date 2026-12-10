@@ -109,7 +109,7 @@ export async function getInstalledAppVersion(): Promise<string> {
   try {
     return await invoke<string>('get_app_version');
   } catch {
-    return '2.0.4';
+    return '2.0.5';
   }
 }
 

@@ -321,8 +321,8 @@ export function PairingModal() {
             role="dialog"
             aria-label="Сопряжение устройств"
             style={isMobile ? { paddingBottom: 'env(safe-area-inset-bottom)' } : undefined}
-            className={`flex max-h-[88dvh] w-full flex-col overflow-hidden bg-elevated shadow-modal ${
-              isMobile ? 'rounded-t-[28px]' : 'max-w-[560px] rounded-[28px]'
+            className={`glass-popover flex max-h-[88dvh] w-full flex-col overflow-hidden ${
+              isMobile ? 'rounded-t-[24px]' : 'max-w-[560px] rounded-[24px]'
             }`}
           >
             {isMobile && (

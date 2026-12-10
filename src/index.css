@@ -56,6 +56,98 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* --------------------------------------------------------------------------
+   Dark Frosted Glass Surface Primitives (60/120 FPS WebView-safe)
+   -------------------------------------------------------------------------- */
+.ambient-canvas {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(
+      ellipse 88% 48% at 50% -6%,
+      var(--ambient-glow-top) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 72% 54% at 92% 96%,
+      var(--ambient-glow-bottom) 0%,
+      transparent 70%
+    ),
+    linear-gradient(180deg, var(--bg-canvas) 0%, var(--bg-canvas-2) 100%);
+}
+
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight);
+}
+
+.glass-card-interactive {
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight);
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    transform 0.14s ease;
+}
+
+.glass-card-interactive:hover {
+  background: var(--glass-bg-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.glass-popover {
+  background: var(--glass-elevated);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--glass-highlight), var(--elevation-modal);
+}
+
+.glass-pill {
+  background: var(--glass-pill-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-cta {
+  background: var(--glass-cta-bg);
+  border: 1px solid var(--glass-cta-border);
+  box-shadow: var(--glass-cta-shadow);
+  color: var(--text-primary);
+}
+
+.glass-cta:hover {
+  filter: brightness(1.08);
+}
+
+.glass-editor-canvas {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.045) 0%,
+      rgba(255, 255, 255, 0.025) 55%,
+      rgba(255, 255, 255, 0.04) 100%
+    );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+:root:not(.dark) .glass-editor-canvas {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 255, 255, 0.65) 100%
+  );
+  box-shadow: var(--glass-highlight), 0 10px 28px rgba(15, 23, 42, 0.06);
+}
+
 button {
   font-family: inherit;
 }
@@ -144,7 +236,8 @@ button {
   font-size: 0.86em;
   padding: 0.08em 0.42em;
   border-radius: 9999px;
-  background: var(--bg-surface-elevated);
+  background: var(--glass-pill-bg);
+  border: 1px solid var(--glass-border);
   color: var(--text-primary);
 }
 
@@ -172,8 +265,9 @@ button {
 .cm-md-tag {
   font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--accent-blue);
-  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  background: var(--glass-pill-bg);
+  border: 1px solid var(--glass-border);
   padding: 2px 9px;
   border-radius: 9999px;
   -webkit-box-decoration-break: clone;
@@ -203,15 +297,20 @@ button {
 }
 
 /* Чекбоксы задач */
+.cm-placeholder {
+  color: var(--text-muted) !important;
+  white-space: pre-wrap;
+}
+
 .cm-md-checkbox {
   appearance: none;
   -webkit-appearance: none;
   vertical-align: -3px;
   margin: 0 8px 0 0;
-  width: 18px;
-  height: 18px;
-  border-radius: 9999px;
-  border: 2px solid var(--text-muted);
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid var(--text-muted);
   background: transparent;
   cursor: pointer;
   display: inline-grid;
