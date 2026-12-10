@@ -385,10 +385,11 @@ pub async fn download_update_installer(
         return Err("Неразрешённый URL для загрузки обновления".to_string());
     }
 
+    let (app_data_dir, _) = state.wait_core_ready().await?;
     let cache_root = app
         .path()
         .app_cache_dir()
-        .unwrap_or_else(|_| state.app_data_dir.join("cache"));
+        .unwrap_or_else(|_| app_data_dir.join("cache"));
     let updates_dir = cache_root.join("updates");
     std::fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
 
@@ -578,7 +579,14 @@ pub fn install_downloaded_update(app: &AppHandle, state: &AppState) -> Result<()
         let cache_root = app
             .path()
             .app_cache_dir()
-            .unwrap_or_else(|_| state.app_data_dir.join("cache"));
+            .unwrap_or_else(|_| {
+                state
+                    .app_data_dir
+                    .get()
+                    .cloned()
+                    .unwrap_or_else(|| PathBuf::from(".localnotes-data"))
+                    .join("cache")
+            });
         let updates_dir = cache_root.join("updates");
         let canon_dir = updates_dir
             .canonicalize()

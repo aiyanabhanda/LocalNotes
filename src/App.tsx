@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { ArrowRight, FolderOpen, FolderPlus, Moon, Sun, X } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { useIsMobile } from './hooks/useIsMobile';
-import { listen, pickDirectory } from './lib/ipc';
+import { DEFAULT_ANDROID_VAULT_PATH, isAndroid, listen, pickDirectory } from './lib/ipc';
 import { toggleThemeSmooth } from './lib/theme';
 import { subscribeUpdateProgress } from './lib/updater';
 import { playPop } from './utils/sound';
@@ -28,12 +28,20 @@ import type { DiscoveredPeer, PairedPeer, SyncStatus, VaultIndex } from './types
 
 function OnboardingScreen({
   theme,
+  android,
+  loading,
   errorMessage,
-  onSelect,
+  onSelectDesktop,
+  onPickAndroidFolder,
+  onCreateDefaultAndroidVault,
 }: {
   theme: 'dark' | 'light';
+  android: boolean;
+  loading: boolean;
   errorMessage: string | null;
-  onSelect: (createWelcome: boolean) => void;
+  onSelectDesktop: (createWelcome: boolean) => void;
+  onPickAndroidFolder: () => void;
+  onCreateDefaultAndroidVault: () => void;
 }) {
   return (
     <div
@@ -102,73 +110,143 @@ function OnboardingScreen({
               P2P-синхронизацией
             </span>,
           </span>{' '}
-          без облачных серверов. Нажмите{' '}
-          <span className="whitespace-nowrap">
-            <kbd className="rounded-full bg-elevated px-2 py-0.5 font-mono text-[12.5px] text-fg sm:text-[13px]">
-              Ctrl+O
-            </kbd>,
-          </span>{' '}
-          чтобы мгновенно перейти к любой заметке.
+          без облачных серверов.
+          {!android && (
+            <>
+              {' '}
+              Нажмите{' '}
+              <span className="whitespace-nowrap">
+                <kbd className="rounded-full bg-elevated px-2 py-0.5 font-mono text-[12.5px] text-fg sm:text-[13px]">
+                  Ctrl+O
+                </kbd>,
+              </span>{' '}
+              чтобы мгновенно перейти к любой заметке.
+            </>
+          )}
         </motion.p>
 
-        {/* Две тактильные карточки в стиле Gemini */}
+        {/* Две тактильные карточки выбора хранилища */}
         <motion.div
           variants={FADE_UP}
           className="mt-7 grid w-full grid-cols-1 gap-3.5 sm:mt-10 sm:grid-cols-2 sm:gap-4"
         >
-          <motion.button
-            type="button"
-            whileHover={{ y: -4 }}
-            whileTap={{ scale: 0.985 }}
-            transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
-            onClick={() => {
-              playPop();
-              onSelect(true);
-            }}
-            className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 sm:p-6"
-          >
-            <div className="flex items-center justify-between">
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-pill text-pill-fg">
-                <FolderPlus className="h-5 w-5" />
-              </span>
-              <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
-            </div>
-            <div className="mt-5 sm:mt-7">
-              <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
-                Создать новое хранилище
-              </div>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
-                Подготовит стартовые заметки с вики-ссылками, тегами и примером графа связей.
-              </p>
-            </div>
-          </motion.button>
+          {android ? (
+            <>
+              <motion.button
+                type="button"
+                disabled={loading}
+                whileHover={{ y: -4 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                onClick={() => {
+                  playPop();
+                  onPickAndroidFolder();
+                }}
+                className="group flex flex-col justify-between rounded-[24px] border border-accent/35 bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-pill text-pill-fg">
+                    <FolderOpen className="h-5 w-5" />
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-accent transition-transform duration-200 group-hover:translate-x-1" />
+                </div>
+                <div className="mt-5 sm:mt-7">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                    Выбрать папку на устройстве
+                  </div>
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                    Откроет любую папку в памяти телефона (например, Documents или существующее хранилище .md).
+                  </p>
+                </div>
+              </motion.button>
 
-          <motion.button
-            type="button"
-            whileHover={{ y: -4 }}
-            whileTap={{ scale: 0.985 }}
-            transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
-            onClick={() => {
-              playPop();
-              onSelect(false);
-            }}
-            className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 sm:p-6"
-          >
-            <div className="flex items-center justify-between">
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-elevated text-accent transition-colors duration-200 group-hover:bg-active">
-                <FolderOpen className="h-5 w-5" />
-              </span>
-              <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
-            </div>
-            <div className="mt-5 sm:mt-7">
-              <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
-                Открыть папку
-              </div>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
-                Подключит существующую папку с вашими файлами .md и проиндексирует связи.
-              </p>
-            </div>
-          </motion.button>
+              <motion.button
+                type="button"
+                disabled={loading}
+                whileHover={{ y: -4 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                onClick={() => {
+                  playPop();
+                  onCreateDefaultAndroidVault();
+                }}
+                className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-elevated text-accent transition-colors duration-200 group-hover:bg-active">
+                    <FolderPlus className="h-5 w-5" />
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+                </div>
+                <div className="mt-5 sm:mt-7">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                    Создать стандартное хранилище (LocalNotesVault)
+                  </div>
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                    Быстрый старт в памяти приложения со стартовыми заметками и примером графа связей.
+                  </p>
+                </div>
+              </motion.button>
+            </>
+          ) : (
+            <>
+              <motion.button
+                type="button"
+                disabled={loading}
+                whileHover={{ y: -4 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                onClick={() => {
+                  playPop();
+                  onSelectDesktop(true);
+                }}
+                className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-pill text-pill-fg">
+                    <FolderPlus className="h-5 w-5" />
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+                </div>
+                <div className="mt-5 sm:mt-7">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                    Создать новое хранилище
+                  </div>
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                    Подготовит стартовые заметки с вики-ссылками, тегами и примером графа связей.
+                  </p>
+                </div>
+              </motion.button>
+
+              <motion.button
+                type="button"
+                disabled={loading}
+                whileHover={{ y: -4 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ duration: 0.22, ease: M3_EMPHASIZED_EASE }}
+                onClick={() => {
+                  playPop();
+                  onSelectDesktop(false);
+                }}
+                className="group flex flex-col justify-between rounded-[24px] bg-surface p-5 text-left outline-none transition-colors duration-200 hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60 sm:p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-elevated text-accent transition-colors duration-200 group-hover:bg-active">
+                    <FolderOpen className="h-5 w-5" />
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-fg-3 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-accent" />
+                </div>
+                <div className="mt-5 sm:mt-7">
+                  <div className="text-[16px] font-semibold tracking-tight text-fg sm:text-[16.5px]">
+                    Открыть папку
+                  </div>
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-3">
+                    Подключит существующую папку с вашими файлами .md и проиндексирует связи.
+                  </p>
+                </div>
+              </motion.button>
+            </>
+          )}
         </motion.div>
 
         {errorMessage && (
@@ -186,6 +264,7 @@ function OnboardingScreen({
 
 export default function App() {
   const initialized = useAppStore((s) => s.initialized);
+  const loading = useAppStore((s) => s.loading);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const viewMode = useAppStore((s) => s.viewMode);
   const theme = useAppStore((s) => s.theme);
@@ -194,6 +273,7 @@ export default function App() {
   const activeTabPath = useAppStore((s) => s.activeTabPath);
   const readerFullscreen = useUiPolishStore((s) => s.readerFullscreen);
   const setReaderFullscreen = useUiPolishStore((s) => s.setReaderFullscreen);
+  const android = isAndroid();
 
   const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
   const isReaderTab =
@@ -380,6 +460,9 @@ export default function App() {
         listen<PairedPeer>('pairing-completed', () => {
           void useAppStore.getState().refreshNetworkState();
         }),
+        listen<number>('device-info-updated', () => {
+          void useAppStore.getState().refreshNetworkState();
+        }),
         subscribeUpdateProgress((progress) => {
           useAppStore.getState().setUpdateProgress(progress);
         }),
@@ -430,13 +513,41 @@ export default function App() {
   }, []);
 
   const handleChooseVault = async (createWelcome: boolean) => {
-    const selected = await pickDirectory({
-      title: createWelcome
-        ? 'Выберите папку для нового хранилища'
-        : 'Выберите существующую папку хранилища',
-    });
-    if (selected) {
-      await selectVault(selected, createWelcome);
+    try {
+      setErrorMessage(null);
+      const selected = await pickDirectory({
+        title: createWelcome
+          ? 'Выберите папку для нового хранилища'
+          : 'Выберите существующую папку хранилища',
+      });
+      if (selected) {
+        await selectVault(selected, createWelcome);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePickAndroidFolder = async () => {
+    try {
+      setErrorMessage(null);
+      const selected = await pickDirectory({
+        title: 'Выберите папку на устройстве',
+      });
+      if (selected) {
+        await selectVault(selected, false);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCreateDefaultAndroidVault = async () => {
+    try {
+      setErrorMessage(null);
+      await selectVault(DEFAULT_ANDROID_VAULT_PATH, true);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -457,8 +568,12 @@ export default function App() {
           >
             <OnboardingScreen
               theme={theme}
+              android={android}
+              loading={loading}
               errorMessage={errorMessage}
-              onSelect={(createWelcome) => void handleChooseVault(createWelcome)}
+              onSelectDesktop={(createWelcome) => void handleChooseVault(createWelcome)}
+              onPickAndroidFolder={() => void handlePickAndroidFolder()}
+              onCreateDefaultAndroidVault={() => void handleCreateDefaultAndroidVault()}
             />
           </motion.div>
         ) : (

@@ -184,7 +184,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     state: 'idle',
     message: 'Офлайн / готов к синхронизации',
   },
-  appVersion: '2.0.3',
+  appVersion: '2.0.4',
   updateInfo: null,
   updateChecking: false,
   updateBannerDismissedVersion: null,

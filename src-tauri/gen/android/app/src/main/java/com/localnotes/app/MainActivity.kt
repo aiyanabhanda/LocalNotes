@@ -1,6 +1,8 @@
 package com.localnotes.app
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +12,8 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -43,6 +47,8 @@ class MainActivity : TauriActivity() {
   private var lastImeVisible: Boolean = false
   private var pendingUpdateApkFile: File? = null
   private val isDownloadingApk = AtomicBoolean(false)
+  private var pendingFolderCallbackId: String? = null
+  private var pendingPermissionOnlyCallbackId: String? = null
 
   private val installPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.StartActivityForResult()
@@ -51,6 +57,107 @@ class MainActivity : TauriActivity() {
     if (pending != null && canInstallPackagesCompat()) {
       pendingUpdateApkFile = null
       launchApkInstallerIntent(pending)
+    }
+  }
+
+  private val allFilesAccessLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+  ) {
+    val permOnlyId = pendingPermissionOnlyCallbackId
+    if (permOnlyId != null) {
+      pendingPermissionOnlyCallbackId = null
+      if (hasAllFilesPermission()) {
+        dispatchFolderPickerResult(permOnlyId, "ok", null, null)
+      } else {
+        dispatchFolderPickerResult(
+          permOnlyId,
+          "permission_denied",
+          null,
+          "Разрешите LocalNotes доступ ко всем файлам в настройках устройства."
+        )
+      }
+      return@registerForActivityResult
+    }
+
+    val cbId = pendingFolderCallbackId ?: return@registerForActivityResult
+    if (hasAllFilesPermission()) {
+      launchDocumentTreeIntent(cbId)
+    } else {
+      pendingFolderCallbackId = null
+      dispatchFolderPickerResult(
+        cbId,
+        "permission_denied",
+        null,
+        "Разрешите LocalNotes доступ ко всем файлам в настройках устройства, чтобы выбрать папку Vault."
+      )
+    }
+  }
+
+  private val legacyStoragePermLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestMultiplePermissions()
+  ) { results ->
+    val granted = results.values.all { it } || hasAllFilesPermission()
+    val permOnlyId = pendingPermissionOnlyCallbackId
+    if (permOnlyId != null) {
+      pendingPermissionOnlyCallbackId = null
+      if (granted) {
+        dispatchFolderPickerResult(permOnlyId, "ok", null, null)
+      } else {
+        dispatchFolderPickerResult(
+          permOnlyId,
+          "permission_denied",
+          null,
+          "Не выдано разрешение на доступ к памяти устройства."
+        )
+      }
+      return@registerForActivityResult
+    }
+
+    val cbId = pendingFolderCallbackId ?: return@registerForActivityResult
+    if (granted) {
+      launchDocumentTreeIntent(cbId)
+    } else {
+      pendingFolderCallbackId = null
+      dispatchFolderPickerResult(
+        cbId,
+        "permission_denied",
+        null,
+        "Не выдано разрешение на доступ к памяти устройства."
+      )
+    }
+  }
+
+  private val documentTreeLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    val cbId = pendingFolderCallbackId ?: return@registerForActivityResult
+    pendingFolderCallbackId = null
+    if (result.resultCode != Activity.RESULT_OK) {
+      dispatchFolderPickerResult(cbId, "cancelled", null, null)
+      return@registerForActivityResult
+    }
+    val uri = result.data?.data
+    if (uri == null) {
+      dispatchFolderPickerResult(cbId, "cancelled", null, null)
+      return@registerForActivityResult
+    }
+    try {
+      val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+      contentResolver.takePersistableUriPermission(uri, flags)
+    } catch (_: Throwable) {
+      // Optional when MANAGE_EXTERNAL_STORAGE is active
+    }
+
+    val resolved = resolveTreeUriToPath(uri)
+    if (resolved != null) {
+      dispatchFolderPickerResult(cbId, "ok", resolved, null)
+    } else {
+      dispatchFolderPickerResult(
+        cbId,
+        "error",
+        null,
+        "Не удалось преобразовать выбранный путь ($uri). Выберите папку во внутренней памяти устройства."
+      )
     }
   }
 
@@ -285,10 +392,228 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun hasAllFilesPermission(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else {
+      val readOk = ContextCompat.checkSelfPermission(
+        this,
+        Manifest.permission.READ_EXTERNAL_STORAGE
+      ) == PackageManager.PERMISSION_GRANTED
+      val writeOk = ContextCompat.checkSelfPermission(
+        this,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE
+      ) == PackageManager.PERMISSION_GRANTED
+      readOk && writeOk
+    }
+  }
+
+  private fun requestAllFilesAccessFlow(callbackId: String, openPickerAfter: Boolean) {
+    if (hasAllFilesPermission()) {
+      if (openPickerAfter) {
+        launchDocumentTreeIntent(callbackId)
+      } else {
+        dispatchFolderPickerResult(callbackId, "ok", null, null)
+      }
+      return
+    }
+
+    if (openPickerAfter) {
+      pendingFolderCallbackId = callbackId
+    } else {
+      pendingPermissionOnlyCallbackId = callbackId
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val appIntent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:$packageName")
+      )
+      val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+      try {
+        allFilesAccessLauncher.launch(appIntent)
+      } catch (_: ActivityNotFoundException) {
+        try {
+          allFilesAccessLauncher.launch(fallbackIntent)
+        } catch (t: Throwable) {
+          pendingFolderCallbackId = null
+          pendingPermissionOnlyCallbackId = null
+          dispatchFolderPickerResult(
+            callbackId,
+            "error",
+            null,
+            "Не удалось открыть настройки доступа к файлам: ${t.message ?: "ошибка"}"
+          )
+        }
+      } catch (t: Throwable) {
+        pendingFolderCallbackId = null
+        pendingPermissionOnlyCallbackId = null
+        dispatchFolderPickerResult(
+          callbackId,
+          "error",
+          null,
+          "Не удалось открыть настройки доступа к файлам: ${t.message ?: "ошибка"}"
+        )
+      }
+    } else {
+      try {
+        legacyStoragePermLauncher.launch(
+          arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+          )
+        )
+      } catch (t: Throwable) {
+        pendingFolderCallbackId = null
+        pendingPermissionOnlyCallbackId = null
+        dispatchFolderPickerResult(
+          callbackId,
+          "error",
+          null,
+          "Не удалось запросить разрешение к памяти: ${t.message ?: "ошибка"}"
+        )
+      }
+    }
+  }
+
+  private fun launchDocumentTreeIntent(callbackId: String) {
+    pendingFolderCallbackId = callbackId
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+      addFlags(
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+          Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+      )
+    }
+    try {
+      documentTreeLauncher.launch(intent)
+    } catch (t: Throwable) {
+      pendingFolderCallbackId = null
+      dispatchFolderPickerResult(
+        callbackId,
+        "error",
+        null,
+        "Не удалось открыть выбор папки: ${t.message ?: "ошибка"}"
+      )
+    }
+  }
+
+  private fun resolveTreeUriToPath(uri: Uri): String? {
+    val authority = uri.authority ?: return null
+    val docId = try {
+      DocumentsContract.getTreeDocumentId(uri)
+    } catch (_: Throwable) {
+      null
+    } ?: return null
+
+    if (authority == "com.android.externalstorage.documents") {
+      val colonIdx = docId.indexOf(':')
+      val volumeId = if (colonIdx >= 0) docId.substring(0, colonIdx) else docId
+      val relPath = if (colonIdx >= 0) docId.substring(colonIdx + 1).trim('/') else ""
+
+      if (volumeId.equals("primary", ignoreCase = true)) {
+        val primaryBase = Environment.getExternalStorageDirectory()?.absolutePath
+          ?.takeIf { it.isNotBlank() }
+          ?: "/storage/emulated/0"
+        val candidate = if (relPath.isEmpty()) primaryBase else "$primaryBase/$relPath"
+        if (File(candidate).isDirectory) {
+          return candidate
+        }
+        val fallback = if (relPath.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$relPath"
+        return if (File(fallback).isDirectory) fallback else candidate
+      }
+
+      if (volumeId.equals("home", ignoreCase = true)) {
+        val docsBase = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+          ?.absolutePath
+          ?: "/storage/emulated/0/Documents"
+        val candidate = if (relPath.isEmpty()) docsBase else "$docsBase/$relPath"
+        return if (File(candidate).isDirectory) candidate else null
+      }
+
+      val storageCandidate = if (relPath.isEmpty()) "/storage/$volumeId" else "/storage/$volumeId/$relPath"
+      if (File(storageCandidate).isDirectory) {
+        return storageCandidate
+      }
+      for (extDir in getExternalFilesDirs(null)) {
+        val abs = extDir?.absolutePath ?: continue
+        val idx = abs.indexOf("/$volumeId/")
+        if (idx >= 0) {
+          val root = abs.substring(0, idx + volumeId.length + 1)
+          val candidate = if (relPath.isEmpty()) root else "$root/$relPath"
+          if (File(candidate).isDirectory) {
+            return candidate
+          }
+        }
+      }
+      return null
+    }
+
+    if (authority == "com.android.providers.downloads.documents") {
+      if (docId.startsWith("raw:")) {
+        val rawPath = docId.removePrefix("raw:")
+        if (File(rawPath).isDirectory) {
+          return rawPath
+        }
+      }
+      if (docId == "downloads") {
+        val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)?.absolutePath
+          ?: "/storage/emulated/0/Download"
+        if (File(dl).isDirectory) {
+          return dl
+        }
+      }
+    }
+
+    return null
+  }
+
+  private fun dispatchFolderPickerResult(
+    callbackId: String,
+    status: String,
+    path: String?,
+    error: String?
+  ) {
+    val obj = JSONObject().apply {
+      put("callbackId", callbackId)
+      put("status", status)
+      if (path != null) put("path", path)
+      if (error != null) put("error", error)
+    }
+    dispatchJsEvent("localnotes:android-folder-result", obj)
+  }
+
   private inner class LocalNotesJsBridge {
     @JavascriptInterface
     fun setSystemTheme(isDark: Boolean) {
       runOnUiThread { applySystemBarTheme(isDark) }
+    }
+
+    @JavascriptInterface
+    fun hasAllFilesAccess(): Boolean {
+      return hasAllFilesPermission()
+    }
+
+    @JavascriptInterface
+    fun requestAllFilesAccess(callbackId: String) {
+      runOnUiThread {
+        if (pendingFolderCallbackId != null || pendingPermissionOnlyCallbackId != null) {
+          dispatchFolderPickerResult(callbackId, "error", null, "Запрос уже выполняется")
+          return@runOnUiThread
+        }
+        requestAllFilesAccessFlow(callbackId, openPickerAfter = false)
+      }
+    }
+
+    @JavascriptInterface
+    fun pickVaultFolder(callbackId: String) {
+      runOnUiThread {
+        if (pendingFolderCallbackId != null || pendingPermissionOnlyCallbackId != null) {
+          dispatchFolderPickerResult(callbackId, "error", null, "Выбор папки уже открыт")
+          return@runOnUiThread
+        }
+        requestAllFilesAccessFlow(callbackId, openPickerAfter = true)
+      }
     }
 
     @JavascriptInterface

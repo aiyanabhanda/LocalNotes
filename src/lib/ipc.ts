@@ -66,6 +66,63 @@ export async function saveAttachmentBytes(fileName: string, bytes: Uint8Array): 
   });
 }
 
+export const DEFAULT_ANDROID_VAULT_PATH = 'localnotes://default-vault';
+const ANDROID_FOLDER_RESULT_EVENT = 'localnotes:android-folder-result';
+
+interface AndroidFolderResultDetail {
+  callbackId?: string;
+  status?: 'ok' | 'cancelled' | 'permission_denied' | 'error';
+  path?: string;
+  error?: string;
+}
+
+interface AndroidNativeVaultBridge {
+  hasAllFilesAccess?: () => boolean;
+  requestAllFilesAccess?: (callbackId: string) => void;
+  pickVaultFolder?: (callbackId: string) => void;
+}
+
+async function pickAndroidDirectory(): Promise<string | null> {
+  const bridge =
+    typeof window !== 'undefined'
+      ? (window as Window & { LocalNotesNative?: AndroidNativeVaultBridge }).LocalNotesNative
+      : undefined;
+
+  if (!bridge?.pickVaultFolder) {
+    throw new Error('Нативный модуль выбора папки Android не инициализирован');
+  }
+
+  return await new Promise<string | null>((resolve, reject) => {
+    const callbackId = `folder_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const onResult = (ev: Event) => {
+      const detail = (ev as CustomEvent<AndroidFolderResultDetail>).detail;
+      if (!detail || detail.callbackId !== callbackId) return;
+      window.removeEventListener(ANDROID_FOLDER_RESULT_EVENT, onResult);
+
+      if (detail.status === 'ok') {
+        resolve(detail.path ?? null);
+      } else if (detail.status === 'cancelled') {
+        resolve(null);
+      } else {
+        reject(
+          new Error(
+            detail.error || 'Не удалось выбрать папку на устройстве или получить доступ к файлам.'
+          )
+        );
+      }
+    };
+
+    window.addEventListener(ANDROID_FOLDER_RESULT_EVENT, onResult);
+    try {
+      bridge.pickVaultFolder!(callbackId);
+    } catch (err) {
+      window.removeEventListener(ANDROID_FOLDER_RESULT_EVENT, onResult);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
 export interface PickDirectoryOptions {
   title?: string;
 }
@@ -73,7 +130,7 @@ export interface PickDirectoryOptions {
 export async function pickDirectory(options: PickDirectoryOptions = {}): Promise<string | null> {
   if (isNative()) {
     if (isAndroid()) {
-      return 'content://android-localnotes-vault';
+      return pickAndroidDirectory();
     }
     const { open } = await import('@tauri-apps/plugin-dialog');
     const selected = await open({ directory: true, multiple: false, title: options.title });

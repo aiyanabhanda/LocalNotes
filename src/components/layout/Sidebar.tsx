@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useAppStore } from '../../store/useAppStore';
 import type { FileNode } from '../../types';
@@ -271,6 +272,7 @@ export function Sidebar() {
   const setViewMode = useAppStore((s) => s.setViewMode);
   const setQuickSwitcherOpen = useAppStore((s) => s.setQuickSwitcherOpen);
   const selectVault = useAppStore((s) => s.selectVault);
+  const setErrorMessage = useAppStore((s) => s.setErrorMessage);
   const refreshVault = useAppStore((s) => s.refreshVault);
   const openNote = useAppStore((s) => s.openNote);
   const createNewNote = useAppStore((s) => s.createNewNote);
@@ -297,8 +299,18 @@ export function Sidebar() {
   }, []);
 
   const handleSwitchVault = async () => {
-    const selected = await pickDirectory({ title: 'Открыть хранилище' });
-    if (selected) await selectVault(selected, false);
+    try {
+      setErrorMessage(null);
+      const selected = await pickDirectory({ title: 'Открыть хранилище' });
+      if (selected) {
+        await selectVault(selected, false);
+        if (isMobile) setSidebarOpen(false);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(msg);
+      toast.error(msg);
+    }
   };
 
   const handleCreateFolder = async (e: React.FormEvent) => {
@@ -481,9 +493,22 @@ export function Sidebar() {
                 </span>
                 <button
                   type="button"
+                  aria-label="Сменить Vault"
+                  title="Сменить Vault"
+                  onClick={() => {
+                    playTick();
+                    void handleSwitchVault();
+                  }}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-elevated px-3 text-[12.5px] font-medium text-fg-2 transition-colors hover:text-fg active:scale-95"
+                >
+                  <FolderOpen className="h-4 w-4 text-accent" />
+                  <span>Сменить</span>
+                </button>
+                <button
+                  type="button"
                   aria-label="Закрыть меню"
                   onClick={() => setSidebarOpen(false)}
-                  className="flex h-11 w-11 items-center justify-center rounded-full text-fg-2 hover:bg-elevated hover:text-fg active:scale-90"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg-2 hover:bg-elevated hover:text-fg active:scale-90"
                 >
                   <X className="h-5 w-5" />
                 </button>

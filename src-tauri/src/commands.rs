@@ -70,6 +70,25 @@ pub struct ReadingProgress {
     pub updated_at_ms: u64,
 }
 
+pub const DEFAULT_VAULT_SENTINEL: &str = "localnotes://default-vault";
+
+pub fn resolve_vault_path_input(default_vault_dir: &Path, path: &str) -> Result<PathBuf, String> {
+    let trimmed = path.trim();
+    if trimmed == DEFAULT_VAULT_SENTINEL {
+        return Ok(default_vault_dir.to_path_buf());
+    }
+    if trimmed.is_empty() {
+        return Err("Путь к хранилищу не указан".to_string());
+    }
+    if trimmed.starts_with("content://") {
+        return Err(
+            "Не удалось преобразовать Android content:// URI в путь на устройстве. Выберите папку во внутренней памяти."
+                .to_string(),
+        );
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
 fn current_vault_root(state: &State<AppState>) -> Result<PathBuf, String> {
     let guard = state
         .vault_path
@@ -93,8 +112,18 @@ fn rescan_and_store(
     Ok(index)
 }
 
+fn refresh_file_tree_sync(state: &State<AppState>) -> Result<VaultIndex, String> {
+    let vault_root = current_vault_root(state)?;
+    let index = scan_vault(&vault_root)?;
+    if let Ok(mut idx_guard) = state.vault_index.lock() {
+        *idx_guard = Some(index.clone());
+    }
+    Ok(index)
+}
+
 #[tauri::command]
-pub fn get_vault_bootstrap(state: State<AppState>) -> Result<Option<VaultIndex>, String> {
+pub async fn get_vault_bootstrap(state: State<'_, AppState>) -> Result<Option<VaultIndex>, String> {
+    state.wait_bootstrap_ready().await?;
     let guard = state
         .vault_index
         .lock()
@@ -103,38 +132,34 @@ pub fn get_vault_bootstrap(state: State<AppState>) -> Result<Option<VaultIndex>,
 }
 
 #[tauri::command]
-pub fn select_vault(
+pub async fn select_vault(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     path: String,
     create_welcome: bool,
 ) -> Result<VaultIndex, String> {
-    let vault_root = {
-        #[cfg(target_os = "android")]
-        {
-            if path.trim().is_empty() || path.starts_with("content://") {
-                crate::resolve_android_default_vault(
-                    &state.app_data_dir,
-                    state.android_document_dir.as_deref(),
-                )
-            } else {
-                PathBuf::from(&path)
-            }
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            PathBuf::from(&path)
-        }
-    };
-    ensure_vault_structure(&vault_root)?;
-    if create_welcome {
-        generate_welcome_notes(&vault_root)?;
-    }
-    if !state_file_path(&vault_root).exists() {
-        let _ = save_sync_state(&vault_root, &VaultSyncState::default());
-    }
+    let (app_data_dir, _) = state.wait_core_ready().await?;
+    let doc_dir = state
+        .android_document_dir
+        .get()
+        .and_then(|opt| opt.as_deref());
+    let default_dir = crate::resolve_android_default_vault(app_data_dir, doc_dir);
+    let vault_root = resolve_vault_path_input(&default_dir, &path)?;
 
-    let index = scan_vault(&vault_root)?;
+    let vault_root_for_scan = vault_root.clone();
+    let index = tokio::task::spawn_blocking(move || -> Result<VaultIndex, String> {
+        ensure_vault_structure(&vault_root_for_scan)?;
+        if create_welcome {
+            generate_welcome_notes(&vault_root_for_scan)?;
+        }
+        if !state_file_path(&vault_root_for_scan).exists() {
+            let _ = save_sync_state(&vault_root_for_scan, &VaultSyncState::default());
+        }
+        scan_vault(&vault_root_for_scan)
+    })
+    .await
+    .map_err(|e| format!("Failed to initialize vault: {e}"))??;
+
     {
         let mut vp = state
             .vault_path
@@ -150,6 +175,9 @@ pub fn select_vault(
         *vi = Some(index.clone());
     }
 
+    if let Ok(mut wg) = state.watcher.lock() {
+        *wg = None;
+    }
     match start_vault_watcher(app.clone(), vault_root.clone(), state.ignore_set.clone()) {
         Ok(watcher) => {
             if let Ok(mut wg) = state.watcher.lock() {
@@ -161,26 +189,23 @@ pub fn select_vault(
         }
     }
 
-    let mut settings = load_settings(&state.app_data_dir);
+    let mut settings = load_settings(app_data_dir);
     settings.last_vault_path = Some(vault_root.to_string_lossy().into_owned());
-    let _ = save_settings(&state.app_data_dir, &settings);
+    let _ = save_settings(app_data_dir, &settings);
 
     let _ = app.emit("vault-changed", &index);
     Ok(index)
 }
 
 #[tauri::command]
-pub fn get_file_tree(state: State<AppState>) -> Result<VaultIndex, String> {
-    let vault_root = current_vault_root(&state)?;
-    let index = scan_vault(&vault_root)?;
-    if let Ok(mut idx_guard) = state.vault_index.lock() {
-        *idx_guard = Some(index.clone());
-    }
-    Ok(index)
+pub async fn get_file_tree(state: State<'_, AppState>) -> Result<VaultIndex, String> {
+    state.wait_bootstrap_ready().await?;
+    refresh_file_tree_sync(&state)
 }
 
 #[tauri::command]
-pub fn read_note(state: State<AppState>, rel_path: String) -> Result<String, String> {
+pub async fn read_note(state: State<'_, AppState>, rel_path: String) -> Result<String, String> {
+    state.wait_bootstrap_ready().await?;
     let vault_root = current_vault_root(&state)?;
     let abs = resolve_vault_path(&vault_root, &rel_path)?;
     fs::read_to_string(&abs).map_err(|e| format!("Failed to read {rel_path}: {e}"))
@@ -246,7 +271,7 @@ pub fn rename_item(
     let new_norm = normalize_rel_str(&new_rel_path);
 
     if old_norm == new_norm {
-        return get_file_tree(state);
+        return refresh_file_tree_sync(&state);
     }
 
     let old_abs = resolve_vault_path(&vault_root, &old_norm)?;
@@ -547,7 +572,8 @@ pub fn open_with_system_app(state: State<AppState>, rel_path: String) -> Result<
     }
 }
 
-fn build_device_info(state: &State<AppState>) -> Result<DeviceInfo, String> {
+async fn build_device_info(state: &State<'_, AppState>) -> Result<DeviceInfo, String> {
+    let (_, identity) = state.wait_core_ready().await?;
     let port = *state
         .listen_port
         .lock()
@@ -559,10 +585,10 @@ fn build_device_info(state: &State<AppState>) -> Result<DeviceInfo, String> {
         .map(|ip| format!("{ip}:{port}"));
 
     Ok(DeviceInfo {
-        device_id: state.identity.device_id.clone(),
-        device_name: state.identity.device_name.clone(),
-        cert_fingerprint: state.identity.cert_fingerprint.clone(),
-        cert_fp_short: short_fingerprint(&state.identity.cert_fingerprint),
+        device_id: identity.device_id.clone(),
+        device_name: identity.device_name.clone(),
+        cert_fingerprint: identity.cert_fingerprint.clone(),
+        cert_fp_short: short_fingerprint(&identity.cert_fingerprint),
         listen_port: port,
         local_ip,
         local_addr,
@@ -570,13 +596,13 @@ fn build_device_info(state: &State<AppState>) -> Result<DeviceInfo, String> {
 }
 
 #[tauri::command]
-pub fn get_device_info(state: State<AppState>) -> Result<DeviceInfo, String> {
-    build_device_info(&state)
+pub async fn get_device_info(state: State<'_, AppState>) -> Result<DeviceInfo, String> {
+    build_device_info(&state).await
 }
 
 #[tauri::command]
-pub fn get_sync_info(state: State<AppState>) -> Result<DeviceInfo, String> {
-    build_device_info(&state)
+pub async fn get_sync_info(state: State<'_, AppState>) -> Result<DeviceInfo, String> {
+    build_device_info(&state).await
 }
 
 #[tauri::command]
@@ -591,16 +617,18 @@ pub fn get_discovered_peers(state: State<AppState>) -> Result<Vec<DiscoveredPeer
 }
 
 #[tauri::command]
-pub fn get_paired_peers(state: State<AppState>) -> Vec<PairedPeer> {
-    load_paired_peers(&state.app_data_dir)
+pub async fn get_paired_peers(state: State<'_, AppState>) -> Result<Vec<PairedPeer>, String> {
+    let (app_data_dir, _) = state.wait_core_ready().await?;
+    Ok(load_paired_peers(app_data_dir))
 }
 
 #[tauri::command]
-pub fn remove_paired_peer(
-    state: State<AppState>,
+pub async fn remove_paired_peer(
+    state: State<'_, AppState>,
     device_id: String,
 ) -> Result<Vec<PairedPeer>, String> {
-    remove_paired_peer_from_disk(&state.app_data_dir, &device_id)
+    let (app_data_dir, _) = state.wait_core_ready().await?;
+    remove_paired_peer_from_disk(app_data_dir, &device_id)
 }
 
 #[tauri::command]
@@ -620,11 +648,14 @@ async fn trigger_post_pair_sync(
     host: &str,
     port: u16,
 ) {
+    let Ok((app_data_dir, identity)) = state.wait_core_ready().await else {
+        return;
+    };
     let vault_root_opt = state.vault_path.lock().ok().and_then(|g| g.clone());
     if let Some(vault_root) = vault_root_opt {
         if let Ok(sync_res) = sync_with_peer(
-            &state.identity,
-            &state.app_data_dir,
+            identity,
+            app_data_dir,
             &vault_root,
             &state.ignore_set,
             paired,
@@ -661,9 +692,10 @@ pub async fn pair_with_peer(
     cert_fp_short: String,
     pin: String,
 ) -> Result<PairedPeer, String> {
+    let (app_data_dir, identity) = state.wait_core_ready().await?;
     let paired =
-        pair_with_peer_over_wss(&state.identity, &host, port, &cert_fp_short, &pin).await?;
-    upsert_paired_peer(&state.app_data_dir, paired.clone())?;
+        pair_with_peer_over_wss(identity, &host, port, &cert_fp_short, &pin).await?;
+    upsert_paired_peer(app_data_dir, paired.clone())?;
     let _ = app.emit("pairing-completed", &paired);
 
     trigger_post_pair_sync(&app, &state, &paired, &host, port).await;
@@ -677,9 +709,10 @@ pub async fn pair_manual_peer(
     host_port: String,
     pin: String,
 ) -> Result<PairedPeer, String> {
+    let (app_data_dir, identity) = state.wait_core_ready().await?;
     let (host, port) = parse_host_port(&host_port)?;
-    let paired = pair_manual_peer_over_wss(&state.identity, &host, port, &pin).await?;
-    upsert_paired_peer(&state.app_data_dir, paired.clone())?;
+    let paired = pair_manual_peer_over_wss(identity, &host, port, &pin).await?;
+    upsert_paired_peer(app_data_dir, paired.clone())?;
     let _ = app.emit("pairing-completed", &paired);
 
     trigger_post_pair_sync(&app, &state, &paired, &host, port).await;
@@ -691,8 +724,9 @@ pub async fn sync_now(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<SyncResult>, String> {
+    let (app_data_dir, identity) = state.wait_core_ready().await?;
     let vault_root = current_vault_root(&state)?;
-    let paired_peers = load_paired_peers(&state.app_data_dir);
+    let paired_peers = load_paired_peers(app_data_dir);
     let discovered_map = state
         .discovered_peers
         .lock()
@@ -717,8 +751,8 @@ pub async fn sync_now(
         };
 
         match sync_with_peer(
-            &state.identity,
-            &state.app_data_dir,
+            identity,
+            app_data_dir,
             &vault_root,
             &state.ignore_set,
             &peer,
@@ -788,4 +822,67 @@ pub async fn download_app_update(
 #[tauri::command]
 pub fn install_downloaded_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     crate::updater::install_downloaded_update(&app, &state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::generate_device_identity;
+    use std::sync::Arc;
+
+    #[test]
+    fn test_resolve_vault_path_input_variants() {
+        let default_dir = PathBuf::from("/data/user/0/com.localnotes.app/files/LocalNotesVault");
+
+        assert_eq!(
+            resolve_vault_path_input(&default_dir, DEFAULT_VAULT_SENTINEL).unwrap(),
+            default_dir
+        );
+        assert_eq!(
+            resolve_vault_path_input(&default_dir, "/storage/emulated/0/Documents/MyNotes")
+                .unwrap(),
+            PathBuf::from("/storage/emulated/0/Documents/MyNotes")
+        );
+        assert!(
+            resolve_vault_path_input(
+                &default_dir,
+                "content://com.android.externalstorage.documents/tree/primary:Notes"
+            )
+            .is_err()
+        );
+        assert!(resolve_vault_path_input(&default_dir, "   ").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_app_state_wait_bootstrap_ready_synchronizes() {
+        let state = Arc::new(AppState::new());
+        let state_bg = state.clone();
+
+        let waiter = tokio::spawn(async move { state.wait_bootstrap_ready().await });
+        tokio::task::yield_now().await;
+
+        let id = generate_device_identity(Some("TestNode".to_string())).unwrap();
+        let _ = state_bg.app_data_dir.set(PathBuf::from("/tmp/localnotes-test"));
+        let _ = state_bg.android_document_dir.set(None);
+        let _ = state_bg.identity.set(id);
+        state_bg.mark_core_ready();
+        state_bg.mark_bootstrap_done();
+
+        let res = waiter.await.unwrap();
+        assert!(res.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_app_state_wait_core_ready_propagates_init_error() {
+        let state = Arc::new(AppState::new());
+        let state_bg = state.clone();
+
+        let waiter = tokio::spawn(async move { state.wait_bootstrap_ready().await });
+        tokio::task::yield_now().await;
+
+        state_bg.mark_core_error("simulated init error".to_string());
+
+        let res = waiter.await.unwrap();
+        assert_eq!(res.unwrap_err(), "simulated init error");
+    }
 }
