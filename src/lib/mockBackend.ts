@@ -1413,7 +1413,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
     }
 
     case 'get_app_version':
-      return '2.1.0';
+      return '2.1.1';
 
     case 'check_for_app_update': {
       const params =
@@ -1423,7 +1423,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
           ? 'android'
           : 'windows';
-      const currentVersion = '2.1.0';
+      const currentVersion = '2.1.1';
 
       if (mockVer) {
         const cleanVer = mockVer.replace(/^v/i, '');
@@ -1507,7 +1507,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         published_at?: string;
         assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
       };
-      const currentVersion = '2.1.0';
+      const currentVersion = '2.1.1';
       const cleanLatest = String(rel.tag_name ?? currentVersion).replace(/^v/i, '');
       const asset = (rel.assets ?? []).find((a) => a.name.toLowerCase().endsWith('.apk'));
       return {

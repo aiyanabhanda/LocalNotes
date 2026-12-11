@@ -765,7 +765,7 @@ export function AiChatPanel() {
               transition={SPRING_PANEL}
               aria-label="ИИ-ассистент"
               style={{ paddingTop: 'env(safe-area-inset-top)' }}
-              className="glass-popover fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden border-0"
+              className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden border-0 bg-[#F4F6FA]/[0.97] shadow-modal backdrop-blur-2xl dark:bg-[#16181D]/[0.97]"
             >
               {panelContent}
             </motion.aside>
@@ -785,7 +785,7 @@ export function AiChatPanel() {
           exit={{ width: 0, opacity: 0 }}
           transition={SPRING_PANEL}
           aria-label="ИИ-ассистент"
-          className="glass-popover relative z-20 h-full shrink-0 overflow-hidden border-y-0 border-r-0"
+          className="relative z-20 h-full shrink-0 overflow-hidden border-l border-line bg-[#F4F6FA]/[0.97] shadow-modal backdrop-blur-2xl dark:bg-[#16181D]/[0.97]"
         >
           <div className="h-full" style={{ width: PANEL_WIDTH }}>
             {panelContent}

@@ -229,6 +229,7 @@ export interface AiChatRequest {
   profile_id?: string | null;
   message: string;
   history: AiChatHistoryItem[];
+  raw_history?: Record<string, unknown>[];
   active_note?: AiNoteContext | null;
 }
 
@@ -239,6 +240,7 @@ export interface AiChatResponse {
   tools_unsupported_hint?: string | null;
   model_used: string;
   profile_name: string;
+  raw_messages?: Record<string, unknown>[];
 }
 
 export interface AiConfirmResult {

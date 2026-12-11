@@ -21,6 +21,7 @@ interface AiStoreState {
   settingsOpen: boolean;
   attachActiveNote: boolean;
   messages: AiChatMessage[];
+  rawHistory: Record<string, unknown>[];
   sending: boolean;
   confirmingActionId: string | null;
 
@@ -52,6 +53,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
   settingsOpen: false,
   attachActiveNote: true,
   messages: [],
+  rawHistory: [],
   sending: false,
   confirmingActionId: null,
 
@@ -98,7 +100,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
 
   setAttachActiveNote: (attach) => set({ attachActiveNote: attach }),
 
-  clearChat: () => set({ messages: [] }),
+  clearChat: () => set({ messages: [], rawHistory: [] }),
 
   saveProfile: async (profile) => {
     const updated = await invoke<AiConfigPublic>('save_ai_profile', { profile });
@@ -160,6 +162,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
         profile_id: get().config.active_profile_id,
         message: trimmed,
         history: prevHistory,
+        raw_history: get().rawHistory,
         active_note: activeNoteCtx,
       };
       const resp = await invoke<AiChatResponse>('ai_chat_send', { request });
@@ -176,6 +179,10 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
       };
       set((state) => ({
         messages: [...state.messages, assistantMsg],
+        rawHistory:
+          resp.raw_messages && resp.raw_messages.length > 0
+            ? resp.raw_messages
+            : state.rawHistory,
         sending: false,
       }));
     } catch (err) {

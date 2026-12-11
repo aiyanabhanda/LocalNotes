@@ -1,6 +1,6 @@
 [package]
 name = "localnotes"
-version = "2.1.0"
+version = "2.1.1"
 description = "Local-first P2P Markdown notes app with LAN Wi-Fi sync"
 authors = ["LocalNotes"]
 edition = "2021"

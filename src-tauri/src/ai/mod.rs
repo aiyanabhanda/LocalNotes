@@ -2,7 +2,10 @@ pub mod client;
 pub mod config;
 pub mod tools;
 
-use crate::ai::client::{resolve_provider_request, send_chat_completion, CompletionError};
+use crate::ai::client::{
+    resolve_provider_request, send_chat_completion, strip_extra_content_from_messages,
+    CompletionError,
+};
 use crate::ai::config::{
     load_ai_config, resolve_input_profile_with_saved, save_ai_config, upsert_profile_in_config,
     AiConfigPublic, AiProfileInput,
@@ -87,6 +90,10 @@ pub struct AiChatRequest {
     pub message: String,
     #[serde(default)]
     pub history: Vec<AiChatHistoryItem>,
+    /// Full OpenAI-compatible prior messages including `tool_calls` (with `extra_content`)
+    /// and `tool` responses so multi-turn Gemini 3/3.5 conversations never lose `thought_signature`.
+    #[serde(default)]
+    pub raw_history: Vec<Value>,
     #[serde(default)]
     pub active_note: Option<AiNoteContext>,
 }
@@ -99,6 +106,10 @@ pub struct AiChatResponse {
     pub tools_unsupported_hint: Option<String>,
     pub model_used: String,
     pub profile_name: String,
+    /// Full raw OpenAI-compatible conversation history (excluding the system prompt)
+    /// to pass back on subsequent turns so `tool_calls` + `extra_content` stay intact.
+    #[serde(default)]
+    pub raw_messages: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,7 +231,9 @@ pub async fn test_ai_connection(
                 latency_ms,
             })
         }
-        Err(CompletionError::ToolsUnsupported(err)) | Err(CompletionError::Other(err)) => {
+        Err(CompletionError::ToolsUnsupported(err))
+        | Err(CompletionError::InvalidThoughtSignature(err))
+        | Err(CompletionError::Other(err)) => {
             Ok(AiTestResult {
                 ok: false,
                 message: err,
@@ -268,18 +281,42 @@ pub async fn ai_chat_send(
         "content": system_prompt,
     })];
 
-    let recent_history = if request.history.len() > 20 {
-        &request.history[request.history.len() - 20..]
+    if !request.raw_history.is_empty() {
+        // Keep recent raw turns while never splitting a tool_calls / tool pair at the start boundary.
+        let mut start_idx = request.raw_history.len().saturating_sub(40);
+        while start_idx < request.raw_history.len() {
+            let role = request.raw_history[start_idx]
+                .get("role")
+                .and_then(|r| r.as_str())
+                .unwrap_or("");
+            if role == "user" {
+                break;
+            }
+            start_idx += 1;
+        }
+        for item in &request.raw_history[start_idx..] {
+            if item.get("role").and_then(|r| r.as_str()) != Some("system") {
+                messages.push(item.clone());
+            }
+        }
     } else {
-        &request.history[..]
-    };
-    for h in recent_history {
-        let role = if h.role == "assistant" { "assistant" } else { "user" };
-        if !h.content.trim().is_empty() {
-            messages.push(json!({
-                "role": role,
-                "content": h.content,
-            }));
+        let recent_history = if request.history.len() > 20 {
+            &request.history[request.history.len() - 20..]
+        } else {
+            &request.history[..]
+        };
+        for h in recent_history {
+            let role = if h.role == "assistant" {
+                "assistant"
+            } else {
+                "user"
+            };
+            if !h.content.trim().is_empty() {
+                messages.push(json!({
+                    "role": role,
+                    "content": h.content,
+                }));
+            }
         }
     }
 
@@ -290,6 +327,7 @@ pub async fn ai_chat_send(
 
     let tools_schema = tool_definitions();
     let mut use_tools = vault_root_opt.is_some();
+    let mut retried_stripped_sig = false;
     let mut tools_unsupported_hint: Option<String> = None;
     let mut action_cards: Vec<AiActionCard> = Vec::new();
     let mut pending_actions: Vec<AiPendingActionPublic> = Vec::new();
@@ -305,47 +343,60 @@ pub async fn ai_chat_send(
 
         let reply = match send_chat_completion(&profile, &messages, active_tools, None, 90).await {
             Ok(r) => r,
-            Err(CompletionError::ToolsUnsupported(_)) if use_tools => {
-                use_tools = false;
-                tools_unsupported_hint = Some(profile.provider.recommended_tools_model_hint().to_string());
-                match send_chat_completion(&profile, &messages, None, None, 90).await {
-                    Ok(fallback_r) => fallback_r,
-                    Err(CompletionError::Other(e)) | Err(CompletionError::ToolsUnsupported(e)) => {
+            Err(CompletionError::InvalidThoughtSignature(_)) if !retried_stripped_sig => {
+                // User likely switched model or API key mid-conversation: strip stale `extra_content` once and retry.
+                retried_stripped_sig = true;
+                messages = strip_extra_content_from_messages(&messages);
+                match send_chat_completion(&profile, &messages, active_tools, None, 90).await {
+                    Ok(retry_r) => retry_r,
+                    Err(CompletionError::ToolsUnsupported(_)) if use_tools => {
+                        use_tools = false;
+                        tools_unsupported_hint =
+                            Some(profile.provider.recommended_tools_model_hint().to_string());
+                        match send_chat_completion(&profile, &messages, None, None, 90).await {
+                            Ok(fallback_r) => fallback_r,
+                            Err(CompletionError::Other(e))
+                            | Err(CompletionError::ToolsUnsupported(e))
+                            | Err(CompletionError::InvalidThoughtSignature(e)) => {
+                                return Err(e);
+                            }
+                        }
+                    }
+                    Err(CompletionError::Other(e))
+                    | Err(CompletionError::ToolsUnsupported(e))
+                    | Err(CompletionError::InvalidThoughtSignature(e)) => {
                         return Err(e);
                     }
                 }
             }
-            Err(CompletionError::Other(e)) | Err(CompletionError::ToolsUnsupported(e)) => {
+            Err(CompletionError::ToolsUnsupported(_)) if use_tools => {
+                use_tools = false;
+                tools_unsupported_hint =
+                    Some(profile.provider.recommended_tools_model_hint().to_string());
+                match send_chat_completion(&profile, &messages, None, None, 90).await {
+                    Ok(fallback_r) => fallback_r,
+                    Err(CompletionError::Other(e))
+                    | Err(CompletionError::ToolsUnsupported(e))
+                    | Err(CompletionError::InvalidThoughtSignature(e)) => {
+                        return Err(e);
+                    }
+                }
+            }
+            Err(CompletionError::Other(e))
+            | Err(CompletionError::ToolsUnsupported(e))
+            | Err(CompletionError::InvalidThoughtSignature(e)) => {
                 return Err(e);
             }
         };
 
         if reply.tool_calls.is_empty() {
-            final_reply = reply.content;
+            final_reply = reply.content.clone();
+            messages.push(reply.to_history_message());
             break;
         }
 
-        // Push assistant message with tool_calls
-        let tc_json: Vec<Value> = reply
-            .tool_calls
-            .iter()
-            .map(|tc| {
-                json!({
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
-                    }
-                })
-            })
-            .collect();
-
-        messages.push(json!({
-            "role": "assistant",
-            "content": if reply.content.is_empty() { Value::Null } else { Value::String(reply.content.clone()) },
-            "tool_calls": tc_json,
-        }));
+        // Preserve original `tool_calls` and message-level extra fields (including `extra_content.google.thought_signature`) verbatim!
+        messages.push(reply.to_history_message());
 
         let Some(ref vault_root) = vault_root_opt else {
             for tc in &reply.tool_calls {
@@ -504,6 +555,12 @@ pub async fn ai_chat_send(
         }
     }
 
+    // Return non-system raw messages so multi-turn Gemini 3/3.5 chats retain tool_calls + extra_content
+    let raw_messages: Vec<Value> = messages
+        .into_iter()
+        .skip(1)
+        .collect();
+
     Ok(AiChatResponse {
         reply: final_reply,
         action_cards,
@@ -511,6 +568,7 @@ pub async fn ai_chat_send(
         tools_unsupported_hint,
         model_used: req_cfg.effective_model,
         profile_name: profile.name,
+        raw_messages,
     })
 }
 
