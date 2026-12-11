@@ -18,8 +18,11 @@ import { BookReader } from './components/readers/BookReader';
 import { QuickSwitcher } from './components/modals/QuickSwitcher';
 import { PairingModal } from './components/modals/PairingModal';
 import { UpdateModal } from './components/modals/UpdateModal';
+import { AiChatPanel } from './components/ai/AiChatPanel';
+import { AiSettingsModal } from './components/ai/AiSettingsModal';
 import { Tooltip } from './components/ui/Controls';
 import { UpdateBanner } from './components/ui/UpdateBanner';
+import { useAiStore } from './store/useAiStore';
 import { useAppStore } from './store/useAppStore';
 import { useUiPolishStore } from './store/useUiPolishStore';
 import { FADE_UP, FADE_UP_STAGGER, M3_EMPHASIZED_EASE } from './styles/motion';
@@ -326,6 +329,16 @@ export default function App() {
       );
       if (editorDetail.handled) return true;
 
+      const aiStore = useAiStore.getState();
+      if (aiStore.settingsOpen) {
+        aiStore.setSettingsOpen(false);
+        return true;
+      }
+      if (window.innerWidth < 768 && aiStore.chatOpen) {
+        aiStore.setChatOpen(false);
+        return true;
+      }
+
       const store = useAppStore.getState();
       if (store.updateModalOpen) {
         store.setUpdateModalOpen(false);
@@ -388,6 +401,16 @@ export default function App() {
   useEffect(() => {
     const scheduleResumeSync = () => {
       if (document.visibilityState !== 'visible') return;
+      const aiStore = useAiStore.getState();
+      if (aiStore.settingsOpen) {
+        aiStore.setSettingsOpen(false);
+        return true;
+      }
+      if (window.innerWidth < 768 && aiStore.chatOpen) {
+        aiStore.setChatOpen(false);
+        return true;
+      }
+
       const store = useAppStore.getState();
       if (!store.vaultPath || store.syncStatus.state === 'syncing') return;
 
@@ -431,6 +454,7 @@ export default function App() {
 
   useEffect(() => {
     void initApp();
+    void useAiStore.getState().loadConfig();
 
     const initialUpdateTimer = window.setTimeout(() => {
       void useAppStore.getState().checkForUpdates(false);
@@ -484,6 +508,16 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
+      const aiStore = useAiStore.getState();
+      if (aiStore.settingsOpen) {
+        aiStore.setSettingsOpen(false);
+        return true;
+      }
+      if (window.innerWidth < 768 && aiStore.chatOpen) {
+        aiStore.setChatOpen(false);
+        return true;
+      }
+
       const store = useAppStore.getState();
       if (!store.vaultPath) return;
 
@@ -621,6 +655,7 @@ export default function App() {
                 </div>
               </main>
               {!hideChrome && !isReaderTab && <RightPanel />}
+              {!hideChrome && <AiChatPanel />}
             </div>
 
             {!hideChrome && <StatusBar />}
@@ -630,6 +665,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      <AiSettingsModal />
       <UpdateModal />
       <Toaster
         position="bottom-right"

@@ -1,6 +1,6 @@
 [package]
 name = "localnotes"
-version = "2.0.5"
+version = "2.1.0"
 description = "Local-first P2P Markdown notes app with LAN Wi-Fi sync"
 authors = ["LocalNotes"]
 edition = "2021"
@@ -36,6 +36,4 @@ chrono = "0.4"
 rand = "0.8"
 hostname = "0.4"
 regex = "1"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls-no-provider"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots-no-provider", "http2"] }

@@ -156,3 +156,108 @@ export interface UpdateDownloadProgress {
   file_path?: string | null;
   error?: string | null;
 }
+
+export type AiProvider =
+  | 'deepseek'
+  | 'yandex'
+  | 'gemini'
+  | 'openrouter'
+  | 'openai'
+  | 'custom';
+
+export interface AiProfilePublic {
+  id: string;
+  name: string;
+  provider: AiProvider;
+  api_key_masked: string;
+  has_key: boolean;
+  base_url: string;
+  model: string;
+  folder_id?: string | null;
+  confirm_destructive: boolean;
+}
+
+export interface AiConfigPublic {
+  profiles: AiProfilePublic[];
+  active_profile_id: string | null;
+}
+
+export interface AiProfileInput {
+  id?: string | null;
+  name: string;
+  provider: AiProvider;
+  api_key?: string | null;
+  base_url: string;
+  model: string;
+  folder_id?: string | null;
+  confirm_destructive: boolean;
+  set_active?: boolean;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  message: string;
+  resolved_model: string;
+  latency_ms: number;
+}
+
+export interface AiActionCard {
+  kind: 'created' | 'edited' | 'deleted' | string;
+  path: string;
+  summary: string;
+}
+
+export interface AiPendingAction {
+  action_id: string;
+  kind: 'delete_note' | string;
+  path: string;
+  description: string;
+  resolved?: 'approved' | 'cancelled';
+}
+
+export interface AiChatHistoryItem {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiNoteContext {
+  path: string;
+  content: string;
+}
+
+export interface AiChatRequest {
+  profile_id?: string | null;
+  message: string;
+  history: AiChatHistoryItem[];
+  active_note?: AiNoteContext | null;
+}
+
+export interface AiChatResponse {
+  reply: string;
+  action_cards: AiActionCard[];
+  pending_actions: AiPendingAction[];
+  tools_unsupported_hint?: string | null;
+  model_used: string;
+  profile_name: string;
+}
+
+export interface AiConfirmResult {
+  action_id: string;
+  approved: boolean;
+  path: string;
+  message: string;
+  action_card?: AiActionCard | null;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  profileName?: string;
+  modelUsed?: string;
+  actionCards?: AiActionCard[];
+  pendingActions?: AiPendingAction[];
+  toolsUnsupportedHint?: string | null;
+  error?: boolean;
+}

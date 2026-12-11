@@ -21,11 +21,13 @@ src-tauri/gen/android/app/src/main/jniLibs/
 src-tauri/gen/android/app/src/main/assets/
 src-tauri/gen/android/local.properties
 
-# Android release signing secrets
+# Android release signing secrets & local AI keys
 keystore.properties
 src-tauri/gen/android/keystore.properties
 *.keystore
 *.jks
+ai_config.json
+ai_config.json.tmp
 
 # Local IDE / OS artifacts
 .DS_Store

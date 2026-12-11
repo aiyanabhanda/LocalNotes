@@ -9,11 +9,13 @@ import {
   PanelRight,
   PanelRightClose,
   Search,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useAiStore } from '../../store/useAiStore';
 import { useAppStore } from '../../store/useAppStore';
 import { useUiPolishStore } from '../../store/useUiPolishStore';
 import type { EditorViewMode } from '../../types';
@@ -44,6 +46,8 @@ export function TabBar() {
 
   const zenMode = useUiPolishStore((s) => s.zenMode);
   const toggleZenMode = useUiPolishStore((s) => s.toggleZenMode);
+  const aiChatOpen = useAiStore((s) => s.chatOpen);
+  const toggleAiChat = useAiStore((s) => s.toggleChat);
   const isMobile = useIsMobile();
 
   const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
@@ -98,8 +102,25 @@ export function TabBar() {
             )}
           </button>
 
-          {/* Справа: 3 компактные иконки (Граф, Панель/Связи, Тема) */}
+          {/* Справа: ✦ ИИ + Граф + Панель + Тема */}
           <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="Открыть ИИ-ассистента"
+              onClick={() => {
+                playPop();
+                toggleAiChat();
+              }}
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium outline-none transition-[background-color,color,transform] duration-150 active:scale-95 ${
+                aiChatOpen
+                  ? 'glass-cta text-fg'
+                  : 'glass-pill text-fg-2 hover:bg-white/[0.11] hover:text-fg'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+              <span>ИИ</span>
+            </button>
+
             <button
               type="button"
               aria-label={viewMode === 'graph' ? 'Вернуться к редактору' : 'Граф связей'}
@@ -234,6 +255,23 @@ export function TabBar() {
 
       {/* Правая группа */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          aria-label="Открыть ИИ-ассистента"
+          onClick={() => {
+            playPop();
+            toggleAiChat();
+          }}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium outline-none transition-[background-color,color,transform] duration-150 active:scale-95 ${
+            aiChatOpen
+              ? 'glass-cta text-fg'
+              : 'glass-pill text-fg-2 hover:bg-white/[0.11] hover:text-fg'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
+          <span>ИИ</span>
+        </button>
+
         <button
           type="button"
           onClick={() => {

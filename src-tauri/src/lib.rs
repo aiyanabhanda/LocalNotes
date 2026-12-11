@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod commands;
 pub mod config;
 pub mod sync;
@@ -41,6 +42,7 @@ pub struct AppState {
     pub listen_port: Arc<Mutex<u16>>,
     pub discovery_handle: Arc<Mutex<Option<DiscoveryHandle>>>,
     pub downloaded_update: Mutex<Option<crate::updater::DownloadedUpdate>>,
+    pub ai_pending_actions: crate::ai::PendingActionStore,
 }
 
 impl Default for AppState {
@@ -71,6 +73,7 @@ impl AppState {
             listen_port: Arc::new(Mutex::new(0)),
             discovery_handle: Arc::new(Mutex::new(None)),
             downloaded_update: Mutex::new(None),
+            ai_pending_actions: crate::ai::PendingActionStore::default(),
         }
     }
 
@@ -384,6 +387,13 @@ pub fn run() {
             commands::parse_github_release_json,
             commands::download_app_update,
             commands::install_downloaded_update,
+            ai::get_ai_config,
+            ai::save_ai_profile,
+            ai::delete_ai_profile,
+            ai::set_active_ai_profile,
+            ai::test_ai_connection,
+            ai::ai_chat_send,
+            ai::ai_confirm_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

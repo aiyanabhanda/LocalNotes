@@ -26,12 +26,14 @@ import {
   Plus,
   Share2,
   Sigma,
+  Sparkles,
   Tag,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile, useVisualViewport } from '../../hooks/useIsMobile';
 import { exportNoteToPdf } from '../../lib/exportPdf';
 import { invalidateAttachmentCache, pickDirectory, saveAttachmentBytes } from '../../lib/ipc';
+import { useAiStore } from '../../store/useAiStore';
 import { useAppStore } from '../../store/useAppStore';
 import { useUiPolishStore } from '../../store/useUiPolishStore';
 import { M3_EMPHASIZED_EASE, SPRING_SNAPPY } from '../../styles/motion';
@@ -150,6 +152,8 @@ export function MarkdownEditor() {
   const setQuickSwitcherOpen = useAppStore((s) => s.setQuickSwitcherOpen);
 
   const zenMode = useUiPolishStore((s) => s.zenMode);
+  const setAiChatOpen = useAiStore((s) => s.setChatOpen);
+  const openChatWithActiveNote = useAiStore((s) => s.openChatWithActiveNote);
 
   const activeTab = openTabs.find((t) => t.rel_path === activeTabPath) ?? null;
   const activeMeta = useMemo(
@@ -842,6 +846,19 @@ export function MarkdownEditor() {
                 Локальное хранилище
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playPop();
+                setAiChatOpen(true);
+              }}
+              className="glass-card-interactive col-span-2 flex h-[56px] items-center justify-center gap-2.5 rounded-[18px] px-4 text-center outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97]"
+              style={{ borderColor: 'var(--glass-cta-border)' }}
+            >
+              <Sparkles className="h-[18px] w-[18px] shrink-0 text-accent" strokeWidth={1.6} />
+              <span className="text-[13.5px] font-medium text-fg">Спросить ИИ</span>
+            </button>
           </div>
         </div>
       </div>
@@ -978,6 +995,20 @@ export function MarkdownEditor() {
           >
             <Mic className="h-3.5 w-3.5 text-fg-3" strokeWidth={1.6} />
             <span>Аудио</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Спросить ИИ о текущей заметке"
+            title="Открыть ИИ-чат с текущей заметкой в контексте"
+            onClick={() => {
+              playPop();
+              openChatWithActiveNote();
+            }}
+            className="glass-cta inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium outline-none transition-[filter,transform] duration-150 active:scale-[0.97]"
+          >
+            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
+            <span>ИИ</span>
           </button>
 
           <button

@@ -1,8 +1,19 @@
 import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import { buildFallbackWavBytes } from '../components/editor/VoiceRecorderPill';
+import { getProviderPreset } from './aiPresets';
 import { isBookPath, isHiddenPath, isMarkdownPath, isPdfPath, stripDocumentExtension } from './paths';
 import type {
+  AiActionCard,
+  AiChatRequest,
+  AiChatResponse,
+  AiConfigPublic,
+  AiConfirmResult,
+  AiPendingAction,
+  AiProfileInput,
+  AiProfilePublic,
+  AiProvider,
+  AiTestResult,
   BacklinkItem,
   DeviceInfo,
   DiscoveredPeer,
@@ -37,6 +48,62 @@ const readingProgressStore: Record<string, ReadingProgress> = {};
 let vaultOpen = false;
 let pin: PinSession | null = null;
 let pairedPeers: PairedPeer[] = [];
+
+interface MockAiProfile {
+  id: string;
+  name: string;
+  provider: AiProvider;
+  api_key: string;
+  base_url: string;
+  model: string;
+  folder_id: string | null;
+  confirm_destructive: boolean;
+}
+
+const mockAiProfiles: MockAiProfile[] = [];
+let mockActiveAiProfileId: string | null = null;
+const mockPendingAiActions = new Map<string, { action_id: string; kind: string; path: string }>();
+
+function maskMockKey(key: string): string {
+  const t = key.trim();
+  if (!t) return '';
+  if (t.length <= 8) return '••••••••';
+  return `${t.slice(0, 4)}…${t.slice(-4)}`;
+}
+
+function isMockMasked(raw?: string | null): boolean {
+  const t = (raw ?? '').trim();
+  return !t || t.includes('…') || t.includes('••');
+}
+
+function getMockAiConfigPublic(): AiConfigPublic {
+  const profiles: AiProfilePublic[] = mockAiProfiles.map((p) => ({
+    id: p.id,
+    name: p.name,
+    provider: p.provider,
+    api_key_masked: maskMockKey(p.api_key),
+    has_key: p.api_key.trim().length > 0,
+    base_url: p.base_url,
+    model: p.model,
+    folder_id: p.folder_id,
+    confirm_destructive: p.confirm_destructive,
+  }));
+  return {
+    profiles,
+    active_profile_id: mockActiveAiProfileId,
+  };
+}
+
+function resolveMockModel(provider: AiProvider, model: string, folderId?: string | null): string {
+  const preset = getProviderPreset(provider);
+  const raw = model.trim() || preset.defaultModel;
+  if (provider === 'yandex') {
+    if (raw.startsWith('gpt://')) return raw;
+    const fid = (folderId ?? '').trim();
+    return fid ? `gpt://${fid}/${raw}` : raw;
+  }
+  return raw;
+}
 
 const DEVICE: DeviceInfo = {
   device_id: '7c1e5b2a-3f4d-4c8e-9a61-2d7f0b9e8a14',
@@ -1346,7 +1413,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
     }
 
     case 'get_app_version':
-      return '2.0.3';
+      return '2.1.0';
 
     case 'check_for_app_update': {
       const params =
@@ -1356,7 +1423,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
           ? 'android'
           : 'windows';
-      const currentVersion = '2.0.3';
+      const currentVersion = '2.1.0';
 
       if (mockVer) {
         const cleanVer = mockVer.replace(/^v/i, '');
@@ -1440,7 +1507,7 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
         published_at?: string;
         assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
       };
-      const currentVersion = '2.0.3';
+      const currentVersion = '2.1.0';
       const cleanLatest = String(rel.tag_name ?? currentVersion).replace(/^v/i, '');
       const asset = (rel.assets ?? []).find((a) => a.name.toLowerCase().endsWith('.apk'));
       return {
@@ -1484,6 +1551,292 @@ async function dispatch(cmd: string, args: Record<string, unknown>): Promise<unk
     case 'install_downloaded_update': {
       await wait(150);
       return null;
+    }
+
+    case 'get_ai_config':
+      return getMockAiConfigPublic();
+
+    case 'save_ai_profile': {
+      const input = args.profile as AiProfileInput;
+      const preset = getProviderPreset(input.provider);
+      const name = input.name.trim() || preset.defaultName;
+      const base_url = input.base_url.trim().replace(/\/+$/, '') || preset.baseUrl;
+      const model = input.model.trim() || preset.defaultModel;
+      const folder_id = input.folder_id?.trim() || null;
+      const incomingKey = (input.api_key ?? '').trim();
+
+      const existing = input.id ? mockAiProfiles.find((p) => p.id === input.id) : undefined;
+      if (existing) {
+        existing.name = name;
+        existing.provider = input.provider;
+        if (!isMockMasked(incomingKey)) {
+          existing.api_key = incomingKey;
+        }
+        existing.base_url = base_url;
+        existing.model = model;
+        existing.folder_id = folder_id;
+        existing.confirm_destructive = input.confirm_destructive;
+        if (input.set_active || !mockActiveAiProfileId) {
+          mockActiveAiProfileId = existing.id;
+        }
+      } else {
+        const id = input.id?.trim() || `ai_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        mockAiProfiles.push({
+          id,
+          name,
+          provider: input.provider,
+          api_key: isMockMasked(incomingKey) ? '' : incomingKey,
+          base_url,
+          model,
+          folder_id,
+          confirm_destructive: input.confirm_destructive,
+        });
+        if (input.set_active !== false || !mockActiveAiProfileId) {
+          mockActiveAiProfileId = id;
+        }
+      }
+      return getMockAiConfigPublic();
+    }
+
+    case 'delete_ai_profile': {
+      const profileId = String(args.profileId ?? '');
+      const idx = mockAiProfiles.findIndex((p) => p.id === profileId);
+      if (idx >= 0) mockAiProfiles.splice(idx, 1);
+      if (mockActiveAiProfileId === profileId) {
+        mockActiveAiProfileId = mockAiProfiles[0]?.id ?? null;
+      }
+      return getMockAiConfigPublic();
+    }
+
+    case 'set_active_ai_profile': {
+      const profileId = String(args.profileId ?? '');
+      if (!mockAiProfiles.some((p) => p.id === profileId)) {
+        throw new Error('Выбранный профиль ИИ не найден.');
+      }
+      mockActiveAiProfileId = profileId;
+      return getMockAiConfigPublic();
+    }
+
+    case 'test_ai_connection': {
+      await wait(260);
+      const input = args.profile as AiProfileInput;
+      const saved = input.id ? mockAiProfiles.find((p) => p.id === input.id) : undefined;
+      const effectiveKey = !isMockMasked(input.api_key)
+        ? (input.api_key ?? '').trim()
+        : saved?.api_key ?? '';
+      const folderId = input.folder_id?.trim() || saved?.folder_id || '';
+      const preset = getProviderPreset(input.provider);
+
+      if (input.provider !== 'custom' && !effectiveKey) {
+        return {
+          ok: false,
+          message: `Укажите API-ключ для провайдера ${preset.label}.`,
+          resolved_model: resolveMockModel(input.provider, input.model, folderId),
+          latency_ms: 85,
+        } satisfies AiTestResult;
+      }
+      if (input.provider === 'yandex' && !folderId) {
+        return {
+          ok: false,
+          message: 'Для Yandex Cloud необходимо указать ID каталога (Folder ID), например b1g...',
+          resolved_model: resolveMockModel(input.provider, input.model, folderId),
+          latency_ms: 92,
+        } satisfies AiTestResult;
+      }
+      const resolvedModel = resolveMockModel(input.provider, input.model, folderId);
+      return {
+        ok: true,
+        message: `Подключение успешно (138 мс): «ОК»`,
+        resolved_model: resolvedModel,
+        latency_ms: 138,
+      } satisfies AiTestResult;
+    }
+
+    case 'ai_chat_send': {
+      await wait(320);
+      const req = args.request as AiChatRequest;
+      const profile =
+        mockAiProfiles.find((p) => p.id === (req.profile_id ?? mockActiveAiProfileId)) ??
+        mockAiProfiles[0];
+      if (!profile) {
+        throw new Error('Сначала добавьте API-ключ ИИ в настройках ассистента.');
+      }
+      const resolvedModel = resolveMockModel(profile.provider, profile.model, profile.folder_id);
+      const msg = req.message.trim();
+      const lower = msg.toLowerCase();
+      const action_cards: AiActionCard[] = [];
+      const pending_actions: AiPendingAction[] = [];
+
+      // 1) Удаление заметки
+      if (/(удал|сотри|убери|в корзину)/i.test(lower)) {
+        const quoted = /[«"']([^»"']+)["'»]/.exec(msg)?.[1]?.trim();
+        let targetPath = quoted
+          ? quoted.endsWith('.md')
+            ? quoted
+            : `${quoted}.md`
+          : req.active_note?.path ?? '';
+
+        if (!targetPath || !files.has(targetPath)) {
+          const allMd = [...files.keys()].filter((k) => !isHiddenPath(k) && isMarkdownPath(k));
+          const matchBySub = quoted
+            ? allMd.find((p) => p.toLowerCase().includes(quoted.toLowerCase()))
+            : undefined;
+          targetPath = matchBySub ?? (req.active_note?.path && files.has(req.active_note.path) ? req.active_note.path : allMd[allMd.length - 1] ?? 'Черновик.md');
+        }
+
+        if (profile.confirm_destructive) {
+          const actionId = `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          mockPendingAiActions.set(actionId, {
+            action_id: actionId,
+            kind: 'delete_note',
+            path: targetPath,
+          });
+          pending_actions.push({
+            action_id: actionId,
+            kind: 'delete_note',
+            path: targetPath,
+            description: `Удалить заметку «${targetPath}»? (будет перемещена в корзину)`,
+          });
+          return {
+            reply: `Я нашёл заметку **${targetPath}**. Подтвердите перемещение в корзину ниже — вы всегда сможете восстановить её из \`.localnotes/trash\`.`,
+            action_cards,
+            pending_actions,
+            tools_unsupported_hint: null,
+            model_used: resolvedModel,
+            profile_name: profile.name,
+          } satisfies AiChatResponse;
+        } else {
+          files.delete(targetPath);
+          emit('vault-changed', buildIndex());
+          action_cards.push({
+            kind: 'deleted',
+            path: targetPath,
+            summary: `Перемещено в корзину: ${targetPath}`,
+          });
+          return {
+            reply: `Готово! Заметка **${targetPath}** перемещена в корзину.`,
+            action_cards,
+            pending_actions,
+            tools_unsupported_hint: null,
+            model_used: resolvedModel,
+            profile_name: profile.name,
+          } satisfies AiChatResponse;
+        }
+      }
+
+      // 2) Создание новой заметки
+      if (/(создай|сделай|напиши новую|новую заметку|конспект)/i.test(lower)) {
+        const quoted = /[«"']([^»"']+)["'»]/.exec(msg)?.[1]?.trim();
+        const rawPath = quoted || 'Учеба/Конспект.md';
+        const targetPath = rawPath.toLowerCase().endsWith('.md') ? rawPath : `${rawPath}.md`;
+        const title = stripDocumentExtension(targetPath.split('/').pop() ?? targetPath);
+        const body = [
+          `# ${title}`,
+          '',
+          `Создано ИИ-ассистентом (**${profile.name}** · \`${profile.model}\`).`,
+          '',
+          '## Ключевые тезисы',
+          '- Локальное хранение заметок в чистом Markdown без облака.',
+          '- Формула энергии: $$E = mc^2$$',
+          '- Поддержка вики-ссылок и графа связей.',
+          '',
+          '#ai #конспект',
+        ].join('\n');
+
+        put(targetPath, body, 0);
+        files.get(targetPath)!.modified = Date.now();
+        emit('vault-changed', buildIndex());
+        emit('file-updated', [targetPath]);
+
+        action_cards.push({
+          kind: 'created',
+          path: targetPath,
+          summary: `Создана заметка: ${targetPath}`,
+        });
+
+        return {
+          reply: `Готово! Я создал новую заметку **${targetPath}** с тезисами и примером формулы $E = mc^2$. Вы можете сразу открыть её в редакторе.`,
+          action_cards,
+          pending_actions,
+          tools_unsupported_hint: null,
+          model_used: resolvedModel,
+          profile_name: profile.name,
+        } satisfies AiChatResponse;
+      }
+
+      // 3) Редактирование заметки
+      if (/(отредактируй|обнови|дополни|добавь в)/i.test(lower) && req.active_note) {
+        const targetPath = req.active_note.path;
+        const prev = files.get(targetPath)?.content ?? req.active_note.content;
+        const next = `${prev.trimEnd()}\n\n## Дополнение от ИИ (${profile.name})\n- Добавлены структурированные выводы по вашему запросу.\n`;
+        put(targetPath, next, 0);
+        files.get(targetPath)!.modified = Date.now();
+        emit('vault-changed', buildIndex());
+        emit('file-updated', [targetPath]);
+        action_cards.push({
+          kind: 'edited',
+          path: targetPath,
+          summary: `Обновлена заметка: ${targetPath}`,
+        });
+        return {
+          reply: `Обновил заметку **${targetPath}** и добавил структурированный раздел в конец документа.`,
+          action_cards,
+          pending_actions,
+          tools_unsupported_hint: null,
+          model_used: resolvedModel,
+          profile_name: profile.name,
+        } satisfies AiChatResponse;
+      }
+
+      // 4) Обычный ответ / поиск
+      const mdCount = [...files.keys()].filter((k) => !isHiddenPath(k) && isMarkdownPath(k)).length;
+      const ctxNote = req.active_note
+        ? `\n\n> Контекст подключён: **${req.active_note.path}**`
+        : '';
+      return {
+        reply: `Профиль **${profile.name}** (\`${resolvedModel}\`) активен. В вашем хранилище сейчас **${mdCount}** заметок.${ctxNote}\n\nМожете попросить меня создать заметку, дополнить текущую или безопасно удалить черновик.`,
+        action_cards,
+        pending_actions,
+        tools_unsupported_hint: null,
+        model_used: resolvedModel,
+        profile_name: profile.name,
+      } satisfies AiChatResponse;
+    }
+
+    case 'ai_confirm_action': {
+      await wait(160);
+      const actionId = String(args.actionId ?? '');
+      const approved = Boolean(args.approved);
+      const pending = mockPendingAiActions.get(actionId);
+      if (!pending) {
+        throw new Error('Запрос на подтверждение не найден или уже обработан.');
+      }
+      mockPendingAiActions.delete(actionId);
+
+      if (!approved) {
+        return {
+          action_id: actionId,
+          approved: false,
+          path: pending.path,
+          message: 'Удаление отменено пользователем.',
+          action_card: null,
+        } satisfies AiConfirmResult;
+      }
+
+      files.delete(pending.path);
+      binaryFiles.delete(pending.path);
+      emit('vault-changed', buildIndex());
+      return {
+        action_id: actionId,
+        approved: true,
+        path: pending.path,
+        message: `Заметка «${pending.path}» перемещена в корзину.`,
+        action_card: {
+          kind: 'deleted',
+          path: pending.path,
+          summary: `Перемещено в корзину: ${pending.path}`,
+        },
+      } satisfies AiConfirmResult;
     }
 
     default:
